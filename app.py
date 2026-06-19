@@ -1,4 +1,5 @@
 import base64
+import html
 from datetime import datetime
 from pathlib import Path
 
@@ -323,11 +324,129 @@ def appliquer_style_mobile():
             opacity: 0.72;
             font-size: 0.8rem;
         }
+        .rank-card {
+            position: relative;
+            border: 2px solid rgba(255,255,255,0.30);
+            border-radius: 22px;
+            padding: 16px 18px 18px 18px;
+            margin-bottom: 16px;
+            background: linear-gradient(145deg, rgba(22, 32, 54, 0.98), rgba(7, 11, 24, 0.97));
+            box-shadow:
+                0 16px 36px rgba(0,0,0,0.55),
+                inset 0 1px 0 rgba(255,255,255,0.12);
+        }
+        .rank-card.leader {
+            border: 3px solid rgba(255,255,255,0.58);
+            background: linear-gradient(145deg, rgba(44, 59, 92, 0.99), rgba(10, 16, 34, 0.99));
+            box-shadow:
+                0 22px 52px rgba(0,0,0,0.72),
+                0 0 0 2px rgba(255,255,255,0.10),
+                inset 0 1px 0 rgba(255,255,255,0.18);
+        }
+        .rank-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+        .rank-badge {
+            min-width: 72px;
+            text-align: center;
+            padding: 8px 10px;
+            border-radius: 16px;
+            background: rgba(255,255,255,0.14);
+            border: 1px solid rgba(255,255,255,0.28);
+            font-size: 1.35rem;
+            font-weight: 950;
+            line-height: 1.05;
+        }
+        .rank-badge.leader {
+            font-size: 1.6rem;
+            background: rgba(255,255,255,0.22);
+            border: 2px solid rgba(255,255,255,0.50);
+        }
+        .rank-label {
+            opacity: 0.78;
+            font-size: 0.72rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            font-weight: 800;
+        }
+        .leader-banner {
+            display: inline-block;
+            margin-bottom: 8px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(255,255,255,0.18);
+            border: 1px solid rgba(255,255,255,0.36);
+            font-size: 0.8rem;
+            font-weight: 900;
+            letter-spacing: 0.05em;
+        }
+        .team-summary-note {
+            opacity: 0.78;
+            font-size: 0.85rem;
+            margin-bottom: 0.75rem;
+        }
+        div[class*="st-key-hit_minus_"] button,
+        div[class*="st-key-hit_plus_"] button,
+        div[class*="st-key-bonus_minus_"] button,
+        div[class*="st-key-bonus_plus_"] button {
+            min-height: 2.1rem !important;
+            height: 2.1rem !important;
+            max-height: 2.1rem !important;
+            padding: 0 !important;
+            border-radius: 0.45rem !important;
+            font-size: 1rem !important;
+            line-height: 1rem !important;
+        }
         @media (max-width: 700px) {
             .block-container { padding-left: 0.7rem; padding-right: 0.7rem; }
             h1 { font-size: 1.65rem !important; }
             h2 { font-size: 1.25rem !important; }
             h3 { font-size: 1.1rem !important; }
+
+            /* Garde les contrôles de pointage sur une seule ligne sur téléphone. */
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] {
+                display: flex !important;
+                flex-direction: row !important;
+                flex-wrap: nowrap !important;
+                align-items: center !important;
+                gap: 0.35rem !important;
+                width: 100% !important;
+                overflow: visible !important;
+            }
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] > div,
+            div[class*="st-key-pointage_card_"] [data-testid="column"] {
+                min-width: 0 !important;
+                width: auto !important;
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+            }
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] > div:nth-child(1) {
+                flex: 1 1 auto !important;
+            }
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] > div:nth-child(2),
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] > div:nth-child(4) {
+                flex: 0 0 2.35rem !important;
+                max-width: 2.35rem !important;
+            }
+            div[class*="st-key-pointage_card_"] [data-testid="stHorizontalBlock"] > div:nth-child(3) {
+                flex: 0 0 2.4rem !important;
+                max-width: 2.4rem !important;
+            }
+            div[class*="st-key-pointage_card_"] div.stButton > button {
+                min-height: 2.25rem !important;
+                height: 2.25rem !important;
+                width: 2.25rem !important;
+                padding: 0 !important;
+                border-radius: 0.55rem !important;
+            }
+            div[class*="st-key-pointage_card_"] .hit-value {
+                font-size: 1.35rem !important;
+                padding-top: 0 !important;
+                line-height: 2.25rem !important;
+            }
         }
         </style>
         """,
@@ -529,6 +648,53 @@ def equipe_du_joueur(nom_joueur: str):
     return match.iloc[0]["Équipe"]
 
 
+def calculer_resume_forces_equipes() -> pd.DataFrame:
+    """Calcule la force totale par équipe et liste les joueurs de chaque équipe."""
+    joueurs_df = remplir_equipes_manquantes(st.session_state.joueurs.copy())
+    vaisseaux_df = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+
+    if joueurs_df.empty:
+        return pd.DataFrame(columns=["Équipe", "Joueurs", "Force totale", "Vaisseaux assignés"])
+
+    lignes = []
+
+    for equipe in sorted(joueurs_df["Équipe"].dropna().astype(int).unique()):
+        joueurs_equipe = joueurs_df.loc[
+            joueurs_df["Équipe"].astype(int) == int(equipe),
+            "Joueur",
+        ].dropna().astype(str).str.strip()
+        joueurs_equipe = [joueur for joueur in joueurs_equipe if joueur]
+
+        force_totale = 0.0
+        vaisseaux_assignes = []
+
+        for _, ship_row in vaisseaux_df.iterrows():
+            proprietaire = str(ship_row.get("Joueurs", "")).strip()
+            if not proprietaire:
+                continue
+
+            equipe_proprietaire = equipe_du_joueur(proprietaire)
+            if equipe_proprietaire is None or int(equipe_proprietaire) != int(equipe):
+                continue
+
+            cout = float(ship_row.get("Coût", 0) or 0)
+            chargement = float(ship_row.get("Chargement", 0) or 0)
+            bonus = float(ship_row.get("Bonus", 0) or 0)
+            force_totale += calculer_force(cout, chargement, bonus)
+            vaisseaux_assignes.append(str(ship_row.get("Numéro", "")).strip())
+
+        lignes.append(
+            {
+                "Équipe": int(equipe),
+                "Joueurs": ", ".join(joueurs_equipe),
+                "Force totale": round(force_totale, 2),
+                "Vaisseaux assignés": ", ".join(vaisseaux_assignes) if vaisseaux_assignes else "—",
+            }
+        )
+
+    return pd.DataFrame(lignes).sort_values("Équipe")
+
+
 def synchroniser_table_touches():
     """Synchronise les lignes/colonnes de touches avec les joueurs et vaisseaux actuels."""
     joueurs = joueurs_actuels()
@@ -563,7 +729,12 @@ def ajuster_touche(ship_id, joueur, delta):
         return
 
     valeur = int(st.session_state.touches.loc[ship_id, colonne])
-    st.session_state.touches.loc[ship_id, colonne] = max(0, valeur + delta)
+
+    if nom_normalise(joueur) == nom_normalise(COLONNE_ENVIRONNEMENT):
+        st.session_state.touches.loc[ship_id, colonne] = valeur + delta
+    else:
+        st.session_state.touches.loc[ship_id, colonne] = max(0, valeur + delta)
+
     sauvegarder_auto("Pointage sauvegardé dans Google Sheets.")
     st.rerun()
 
@@ -593,15 +764,16 @@ def ajuster_bonus(joueur, categorie, delta):
 
 def afficher_controle_bonus(joueur, etiquette, categorie, valeur):
     """Affiche un contrôle + / - pour un bonus."""
-    cols = st.columns([2.2, 1, 1, 1])
+    cle = cle_streamlit(f"{categorie}_{joueur}")
+    cols = st.columns([3.0, 0.55, 0.65, 0.55])
     cols[0].markdown(f"**{etiquette}**")
 
-    if cols[1].button("−", key=f"moins_bonus_{categorie}_{joueur}", use_container_width=True):
+    if cols[1].button("−", key=f"bonus_minus_{cle}", use_container_width=True):
         ajuster_bonus(joueur, categorie, -1)
 
     cols[2].markdown(f"<div class='hit-value'>{int(valeur)}</div>", unsafe_allow_html=True)
 
-    if cols[3].button("+", key=f"plus_bonus_{categorie}_{joueur}", use_container_width=True):
+    if cols[3].button("+", key=f"bonus_plus_{cle}", use_container_width=True):
         ajuster_bonus(joueur, categorie, 1)
 
 
@@ -720,10 +892,16 @@ def calculer_resultats():
         else:
             touches_recues = 0
 
+        touches_recues_effectives = max(0, touches_recues)
+
         if points_de_vie_total > 0:
-            morts = int(touches_recues // points_de_vie_total)
-            vie_actuelle = points_de_vie_total - (touches_recues % points_de_vie_total)
-            if vie_actuelle == points_de_vie_total and touches_recues > 0 and touches_recues % points_de_vie_total == 0:
+            morts = int(touches_recues_effectives // points_de_vie_total)
+            vie_actuelle = points_de_vie_total - (touches_recues_effectives % points_de_vie_total)
+            if (
+                vie_actuelle == points_de_vie_total
+                and touches_recues_effectives > 0
+                and touches_recues_effectives % points_de_vie_total == 0
+            ):
                 vie_actuelle = points_de_vie_total
         else:
             morts = 0
@@ -777,6 +955,9 @@ if "derniere_sauvegarde_google" not in st.session_state:
 if "derniere_lecture_google" not in st.session_state:
     st.session_state.derniere_lecture_google = "Jamais"
 
+if "gm_authentifie" not in st.session_state:
+    st.session_state.gm_authentifie = False
+
 st.session_state.joueurs = remplir_equipes_manquantes(st.session_state.joueurs)
 st.session_state.vaisseaux = nettoyer_vaisseaux(st.session_state.vaisseaux)
 synchroniser_table_touches()
@@ -789,7 +970,7 @@ afficher_image_si_existe("images/logo.png", location="sidebar", use_container_wi
 
 st.title("Pointage Escadron")
 
-mode = st.sidebar.radio("Mode", ["Maître de jeu", "Joueur"])
+mode = st.sidebar.radio("Mode", ["Joueur", "Maître de jeu"], index=0)
 
 if mode == "Maître de jeu":
     pages_disponibles = [
@@ -836,14 +1017,28 @@ if mode == "Joueur":
 else:
     st.sidebar.warning("Mode maître de jeu : accès protégé par mot de passe.")
 
-    mot_de_passe = st.sidebar.text_input("Mot de passe maître de jeu", type="password")
+    if not st.session_state.gm_authentifie:
+        with st.sidebar.form("form_mot_de_passe_gm"):
+            mot_de_passe = st.text_input("Mot de passe maître de jeu", type="password")
+            deverrouiller = st.form_submit_button("Déverrouiller")
 
-    if mot_de_passe != st.secrets["app"]["gm_password"]:
-        st.error("Accès maître de jeu refusé. Entre le bon mot de passe dans la barre de gauche.")
+        if deverrouiller:
+            if mot_de_passe == st.secrets["app"]["gm_password"]:
+                st.session_state.gm_authentifie = True
+                st.rerun()
+            else:
+                st.sidebar.error("Mot de passe incorrect.")
+
+        st.error("Accès maître de jeu verrouillé. Entre le mot de passe dans la barre de gauche, puis clique sur Déverrouiller.")
         st.info("Astuce : les joueurs peuvent utiliser le mode Joueur pour voir le classement.")
         st.stop()
 
     st.sidebar.success("Accès maître de jeu autorisé.")
+
+    if st.sidebar.button("Verrouiller le mode maître de jeu"):
+        st.session_state.gm_authentifie = False
+        st.rerun()
+
     st.sidebar.warning("Un seul maître de jeu devrait modifier le pointage à la fois.")
 
     try:
@@ -945,6 +1140,30 @@ if page == "Préparation de jeu":
         synchroniser_table_touches()
         sauvegarder_auto("Stats par défaut ajoutées et sauvegardées dans Google Sheets.")
 
+    st.divider()
+    st.subheader("Résumé de force par équipe")
+    st.markdown(
+        "<div class='team-summary-note'>Ce tableau aide à voir rapidement si les équipes sont balancées avant de commencer.</div>",
+        unsafe_allow_html=True,
+    )
+
+    resume_forces_df = calculer_resume_forces_equipes()
+
+    if resume_forces_df.empty:
+        st.info("Aucune équipe à afficher.")
+    else:
+        st.dataframe(
+            resume_forces_df,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Équipe": st.column_config.NumberColumn("Équipe", width="small"),
+                "Joueurs": st.column_config.TextColumn("Joueurs", width="large"),
+                "Force totale": st.column_config.NumberColumn("Force totale", width="small", format="%.2f"),
+                "Vaisseaux assignés": st.column_config.TextColumn("Vaisseaux", width="medium"),
+            },
+        )
+
 
 # -----------------------------------
 # Page 2: Pointage
@@ -964,7 +1183,10 @@ elif page == "Pointage":
 
     if st.button("Réinitialiser le pointage", type="secondary"):
         st.session_state.touches.loc[:, :] = 0
-        sauvegarder_auto("Pointage réinitialisé et sauvegardé dans Google Sheets.")
+        st.session_state.bonus_points = {joueur: 0 for joueur in joueurs}
+        st.session_state.bonus_credits = {joueur: 0 for joueur in joueurs}
+        st.session_state.bonus_xp = {joueur: 0 for joueur in joueurs}
+        sauvegarder_auto("Pointage et bonus réinitialisés et sauvegardés dans Google Sheets.")
         st.rerun()
 
     if vaisseaux_assignes.empty:
@@ -1012,19 +1234,20 @@ elif page == "Pointage":
                     cible_affichee = True
                     valeur_actuelle = int(touches_actuelles.loc[ship_id, attaquant])
 
-                    cols = st.columns([2.6, 1, 1, 1])
+                    cle_touche = cle_streamlit(f"{attaquant}_{ship_id}")
+                    cols = st.columns([3.4, 0.55, 0.65, 0.55])
                     cols[0].markdown(
                         f"**{ship_id}** — {proprietaire}<br>"
                         f"<span class='small-muted'>{type_vaisseau}</span>",
                         unsafe_allow_html=True,
                     )
 
-                    if cols[1].button("−", key=f"moins_{attaquant}_{ship_id}", use_container_width=True):
+                    if cols[1].button("−", key=f"hit_minus_{cle_touche}", use_container_width=True):
                         ajuster_touche(ship_id, attaquant, -1)
 
                     cols[2].markdown(f"<div class='hit-value'>{valeur_actuelle}</div>", unsafe_allow_html=True)
 
-                    if cols[3].button("+", key=f"plus_{attaquant}_{ship_id}", use_container_width=True):
+                    if cols[3].button("+", key=f"hit_plus_{cle_touche}", use_container_width=True):
                         ajuster_touche(ship_id, attaquant, 1)
 
                 if not cible_affichee:
@@ -1086,25 +1309,46 @@ elif page == "Tableau de classement":
             affichage_df["Crédits"] = "?"
             affichage_df["XP"] = "?"
 
-        # Mobile-friendly cards
+        # Mobile-friendly cards with a clear rank badge
         for _, row in affichage_df.iterrows():
             credits = row["Crédits"]
             xp = row["XP"]
-            st.markdown(
-                f"""
-                <div class="mobile-card">
-                    <div class="mobile-card-title">#{int(row['Rang'])} — {row['Joueur']}</div>
-                    <div class="mobile-card-subtitle">Équipe {int(row['Équipe'])}</div>
-                    <div class="score-big">{row["Points de victoire d'équipe"]:.2f} pts équipe</div>
-                    <div class="small-muted">
-                        Attaques infligées : {row["Points d'attaque"]:.2f}<br>
-                        Dommages reçus : {row["Dommages reçus"]:.2f}<br>
-                        Crédits : {credits} &nbsp; | &nbsp; XP : {xp}
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            rang = int(row["Rang"])
+            est_leader = rang == 1
+            classe_carte = "rank-card leader" if est_leader else "rank-card"
+            classe_badge = "rank-badge leader" if est_leader else "rank-badge"
+            etiquette_leader = "<div class='leader-banner'>🏆 EN TÊTE</div>" if est_leader else ""
+
+            nom_joueur_html = html.escape(str(row["Joueur"]))
+            credits_html = html.escape(str(credits))
+            xp_html = html.escape(str(xp))
+            equipe_html = html.escape(str(int(row["Équipe"])))
+
+            # Important: this HTML is intentionally built without indented lines.
+            # Indented multiline HTML can be interpreted by Markdown as a code block.
+            carte_html = "".join([
+                f'<div class="{classe_carte}">',
+                etiquette_leader,
+                '<div class="rank-row">',
+                f'<div class="{classe_badge}">',
+                '<div class="rank-label">Rang</div>',
+                f'#{rang}',
+                '</div>',
+                '<div>',
+                f'<div class="mobile-card-title">{nom_joueur_html}</div>',
+                f'<div class="mobile-card-subtitle">Équipe {equipe_html}</div>',
+                '</div>',
+                '</div>',
+                f'<div class="score-big">{row["Points de victoire d'équipe"]:.2f} pts équipe</div>',
+                '<div class="small-muted">',
+                f'Attaques infligées : {row["Points d'attaque"]:.2f}<br>',
+                f'Dommages reçus : {row["Dommages reçus"]:.2f}<br>',
+                f'Crédits : {credits_html} &nbsp; | &nbsp; XP : {xp_html}',
+                '</div>',
+                '</div>',
+            ])
+
+            st.markdown(carte_html, unsafe_allow_html=True)
 
         with st.expander("Voir le tableau détaillé"):
             styled_classement = (
