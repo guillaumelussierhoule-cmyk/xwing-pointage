@@ -96,6 +96,8 @@ def charger_donnees_google_sheets(sheet):
             vaisseaux_df["Numéro"] = vaisseaux_df["ID"]
 
         st.session_state.vaisseaux = nettoyer_vaisseaux(vaisseaux_df)
+        st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+        st.session_state.vaisseaux_brouillon_modifie = False
 
     if not touches_df.empty:
         if "Vaisseau" in touches_df.columns:
@@ -388,6 +390,41 @@ def appliquer_style_mobile():
             font-size: 0.85rem;
             margin-bottom: 0.75rem;
         }
+        .calc-log {
+            border: 1px solid rgba(255,255,255,0.18);
+            border-radius: 14px;
+            padding: 10px 12px;
+            margin: 8px 0 14px 0;
+            background: rgba(0,0,0,0.18);
+            font-size: 0.78rem;
+            line-height: 1.35rem;
+            color: rgba(242,245,255,0.86);
+        }
+        .calc-log-title {
+            font-size: 0.84rem;
+            font-weight: 900;
+            color: rgba(242,245,255,0.96);
+            margin-bottom: 6px;
+        }
+        .calc-log-section {
+            font-size: 0.76rem;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: rgba(242,245,255,0.72);
+            margin-top: 8px;
+            margin-bottom: 3px;
+        }
+        .calc-log-line {
+            margin-bottom: 4px;
+        }
+        .calc-log-total {
+            margin-top: 8px;
+            padding-top: 6px;
+            border-top: 1px solid rgba(255,255,255,0.14);
+            font-weight: 900;
+            color: rgba(242,245,255,0.96);
+        }
         div[class*="st-key-hit_minus_"] button,
         div[class*="st-key-hit_plus_"] button,
         div[class*="st-key-bonus_minus_"] button,
@@ -397,6 +434,62 @@ def appliquer_style_mobile():
             max-height: 2.1rem !important;
             padding: 0 !important;
             border-radius: 0.45rem !important;
+            font-size: 1rem !important;
+            line-height: 1rem !important;
+        }
+
+        .prep-card-title {
+            font-size: 1.2rem;
+            font-weight: 900;
+            margin-bottom: 0.25rem;
+        }
+        .prep-card-subtitle {
+            opacity: 0.78;
+            font-size: 0.85rem;
+            margin-bottom: 0.65rem;
+        }
+        .toggle-value {
+            text-align: center;
+            font-size: 1.05rem;
+            font-weight: 900;
+            padding-top: 0.35rem;
+            min-height: 2rem;
+        }
+        .stat-value {
+            text-align: center;
+            font-size: 1.15rem;
+            font-weight: 900;
+            padding-top: 0.25rem;
+        }
+        .detail-box {
+            border: 1px solid rgba(255,255,255,0.22);
+            border-radius: 16px;
+            padding: 12px;
+            margin-top: 8px;
+            margin-bottom: 12px;
+            background: rgba(7, 11, 24, 0.64);
+        }
+        div[class*="st-key-prep_player_card_"],
+        div[class*="st-key-prep_ship_card_"] {
+            border: 2px solid rgba(255,255,255,0.30) !important;
+            border-radius: 22px !important;
+            padding: 1rem !important;
+            margin-bottom: 1rem !important;
+            background: linear-gradient(145deg, rgba(22, 32, 54, 0.98), rgba(7, 11, 24, 0.97)) !important;
+            box-shadow:
+                0 16px 36px rgba(0,0,0,0.55),
+                inset 0 1px 0 rgba(255,255,255,0.12) !important;
+        }
+        div[class*="st-key-player_team_"] button,
+        div[class*="st-key-ship_owner_"] button,
+        div[class*="st-key-ship_type_"] button,
+        div[class*="st-key-ship_stat_minus_"] button,
+        div[class*="st-key-ship_stat_plus_"] button {
+            min-height: 2.15rem !important;
+            height: 2.15rem !important;
+            max-height: 2.15rem !important;
+            padding: 0 !important;
+            border-radius: 0.55rem !important;
             font-size: 1rem !important;
             line-height: 1rem !important;
         }
@@ -695,6 +788,377 @@ def calculer_resume_forces_equipes() -> pd.DataFrame:
     return pd.DataFrame(lignes).sort_values("Équipe")
 
 
+def mettre_a_jour_liste_joueurs(joueurs_temp: pd.DataFrame) -> pd.DataFrame:
+    """Met à jour les joueurs en gardant les équipes déjà choisies."""
+    anciens = remplir_equipes_manquantes(st.session_state.joueurs.copy())
+    equipe_par_nom = {
+        nom_normalise(row["Joueur"]): int(row["Équipe"])
+        for _, row in anciens.iterrows()
+        if str(row.get("Joueur", "")).strip()
+    }
+
+    if "Joueur" not in joueurs_temp.columns:
+        joueurs_temp["Joueur"] = ""
+
+    noms = (
+        joueurs_temp["Joueur"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+        .loc[lambda s: s != ""]
+        .tolist()
+    )
+
+    # Garde l'ordre d'entrée et évite les doublons.
+    noms_uniques = []
+    deja_vus = set()
+    for nom in noms:
+        cle = nom_normalise(nom)
+        if cle in deja_vus:
+            continue
+        deja_vus.add(cle)
+        noms_uniques.append(nom)
+
+    lignes = []
+    prochaine_equipe = 1
+
+    for nom in noms_uniques:
+        cle = nom_normalise(nom)
+        equipe = equipe_par_nom.get(cle)
+
+        if equipe is None:
+            equipe = prochaine_equipe
+
+        equipe = max(1, min(11, int(equipe)))
+        lignes.append({"Joueur": nom, "Équipe": equipe})
+
+        prochaine_equipe = min(11, equipe + 1)
+
+    if not lignes:
+        return pd.DataFrame({"Joueur": [], "Équipe": []})
+
+    return remplir_equipes_manquantes(pd.DataFrame(lignes))
+
+
+def ajuster_equipe_joueur(joueur, delta):
+    """Change l'équipe d'un joueur avec des flèches."""
+    joueur_clean = nom_normalise(joueur)
+    joueurs_df = remplir_equipes_manquantes(st.session_state.joueurs.copy())
+
+    for idx, row in joueurs_df.iterrows():
+        if nom_normalise(row["Joueur"]) == joueur_clean:
+            equipe = int(row["Équipe"])
+            equipe = ((equipe - 1 + delta) % 11) + 1
+            joueurs_df.at[idx, "Équipe"] = equipe
+            break
+
+    st.session_state.joueurs = remplir_equipes_manquantes(joueurs_df)
+    synchroniser_table_touches()
+    sauvegarder_auto("Équipe du joueur sauvegardée dans Google Sheets.")
+    st.rerun()
+
+
+def cycler_valeur(valeur_actuelle, options, delta):
+    """Retourne la valeur suivante/précédente dans une liste circulaire."""
+    options = [str(option) for option in options]
+    if not options:
+        return ""
+
+    valeur_actuelle = str(valeur_actuelle).strip()
+
+    try:
+        idx = options.index(valeur_actuelle)
+    except ValueError:
+        idx = 0
+
+    return options[(idx + delta) % len(options)]
+
+
+def obtenir_vaisseaux_brouillon() -> pd.DataFrame:
+    """Retourne la version brouillon des vaisseaux pour la préparation de jeu."""
+    if "vaisseaux_brouillon" not in st.session_state:
+        st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+        st.session_state.vaisseaux_brouillon_modifie = False
+
+    return nettoyer_vaisseaux(st.session_state.vaisseaux_brouillon.copy())
+
+
+def synchroniser_cles_chargement_vaisseaux():
+    """Ancienne fonction conservée pour compatibilité.
+
+    On ne modifie plus directement les clés des widgets de chargement,
+    parce que Streamlit bloque la modification d'une clé après la création
+    du widget. Les champs de chargement utilisent maintenant une clé qui
+    dépend de la valeur du brouillon, donc ils se mettent à jour au prochain
+    rafraîchissement sans causer d'erreur.
+    """
+    return
+
+
+def mettre_a_jour_vaisseaux_brouillon(df: pd.DataFrame):
+    """Met à jour le brouillon sans sauvegarder dans Google Sheets."""
+    st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(df)
+    st.session_state.vaisseaux_brouillon_modifie = True
+
+
+def reinitialiser_vaisseaux_brouillon():
+    """Annule les changements non sauvegardés des cartes de vaisseaux."""
+    st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+    st.session_state.vaisseaux_brouillon_modifie = False
+    st.rerun()
+
+
+def enregistrer_vaisseaux_brouillon():
+    """Applique le brouillon dans l'app, synchronise les calculs, puis sauvegarde."""
+    st.session_state.vaisseaux = nettoyer_vaisseaux(st.session_state.vaisseaux_brouillon.copy())
+    st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+    st.session_state.vaisseaux_brouillon_modifie = False
+    synchroniser_table_touches()
+    sauvegarder_auto("Vaisseaux appliqués et sauvegardés dans Google Sheets.")
+    st.rerun()
+
+
+def ajuster_assignation_vaisseau(index_vaisseau, delta):
+    """Change le joueur assigné à un vaisseau avec des flèches, sans sauvegarde immédiate."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+    joueurs_options = [""] + joueurs_actuels()
+
+    valeur_actuelle = str(vaisseaux_df.at[index_vaisseau, "Joueurs"]).strip()
+    nouvelle_valeur = cycler_valeur(valeur_actuelle, joueurs_options, delta)
+
+    vaisseaux_df.at[index_vaisseau, "Joueurs"] = nouvelle_valeur
+    mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
+    st.rerun()
+
+
+def ajuster_type_vaisseau(index_vaisseau, delta):
+    """Change le type de vaisseau avec des flèches, sans sauvegarde immédiate."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+    options = list(VAISSEAUX.keys())
+
+    valeur_actuelle = str(vaisseaux_df.at[index_vaisseau, "Vaisseau"]).strip()
+    nouveau_type = cycler_valeur(valeur_actuelle, options, delta)
+
+    vaisseaux_df.at[index_vaisseau, "Vaisseau"] = nouveau_type
+    mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
+    st.rerun()
+
+
+def appliquer_stats_vaisseau_unique(index_vaisseau):
+    """Applique les stats par défaut à un seul vaisseau dans le brouillon."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+    type_vaisseau = str(vaisseaux_df.at[index_vaisseau, "Vaisseau"]).strip()
+
+    if type_vaisseau in VAISSEAUX:
+        defaults = VAISSEAUX[type_vaisseau]
+        vaisseaux_df.at[index_vaisseau, "Coût"] = defaults["cout"]
+        vaisseaux_df.at[index_vaisseau, "Coque"] = defaults["coque"]
+        vaisseaux_df.at[index_vaisseau, "Boucliers"] = defaults["boucliers"]
+
+    # Quand on remet les stats par défaut, on repart aussi sans chargement ni bonus.
+    vaisseaux_df.at[index_vaisseau, "Chargement"] = 0
+    vaisseaux_df.at[index_vaisseau, "Bonus"] = 0
+
+    mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
+    st.rerun()
+
+
+def ajuster_stat_vaisseau(index_vaisseau, colonne, delta):
+    """Change une valeur numérique de vaisseau avec + / -, sans sauvegarde immédiate."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+
+    valeur = float(vaisseaux_df.at[index_vaisseau, colonne])
+    nouvelle_valeur = valeur + delta
+
+    if colonne in ["Coût", "Chargement", "Coque", "Boucliers"]:
+        nouvelle_valeur = max(0, nouvelle_valeur)
+
+    if colonne in ["Coût", "Chargement", "Bonus", "Coque", "Boucliers"]:
+        nouvelle_valeur = int(nouvelle_valeur)
+
+    vaisseaux_df.at[index_vaisseau, colonne] = nouvelle_valeur
+    mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
+    st.rerun()
+
+
+def afficher_toggle_simple(etiquette, valeur, key_base, action_moins, action_plus):
+    """Affiche une ligne compacte avec flèche gauche, valeur, flèche droite."""
+    cols = st.columns([2.25, 0.55, 1.55, 0.55])
+    cols[0].markdown(f"**{etiquette}**")
+
+    if cols[1].button("‹", key=f"{key_base}_prev", use_container_width=True):
+        action_moins()
+
+    cols[2].markdown(f"<div class='toggle-value'>{html.escape(str(valeur))}</div>", unsafe_allow_html=True)
+
+    if cols[3].button("›", key=f"{key_base}_next", use_container_width=True):
+        action_plus()
+
+
+def afficher_controle_stat_vaisseau(index_vaisseau, etiquette, colonne):
+    """Affiche une ligne + / - pour une stat de vaisseau dans le brouillon."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+    valeur = int(float(vaisseaux_df.at[index_vaisseau, colonne]))
+    cle = cle_streamlit(f"{index_vaisseau}_{colonne}")
+
+    cols = st.columns([2.25, 0.55, 0.85, 0.55])
+    cols[0].markdown(f"**{etiquette}**")
+
+    if cols[1].button("−", key=f"ship_stat_minus_{cle}", use_container_width=True):
+        ajuster_stat_vaisseau(index_vaisseau, colonne, -1)
+
+    cols[2].markdown(f"<div class='stat-value'>{valeur}</div>", unsafe_allow_html=True)
+
+    if cols[3].button("+", key=f"ship_stat_plus_{cle}", use_container_width=True):
+        ajuster_stat_vaisseau(index_vaisseau, colonne, 1)
+
+
+def afficher_input_chargement_vaisseau(index_vaisseau, cle_ship):
+    """Affiche le chargement comme champ numérique, sans sauvegarde immédiate."""
+    vaisseaux_df = obtenir_vaisseaux_brouillon()
+    valeur_actuelle = int(float(vaisseaux_df.at[index_vaisseau, "Chargement"]))
+
+    # La valeur fait partie de la clé pour que le champ se mette à jour
+    # après un bouton Stats par défaut, sans modifier st.session_state après coup.
+    key = f"ship_chargement_input_{cle_ship}_{valeur_actuelle}"
+
+    cols = st.columns([2.25, 1.95])
+    cols[0].markdown("**Chargement**")
+
+    nouveau_chargement = cols[1].number_input(
+        "Chargement",
+        min_value=0,
+        step=1,
+        value=valeur_actuelle,
+        key=key,
+        label_visibility="collapsed",
+        help="Entre directement le chargement. Le changement reste en brouillon jusqu'à la sauvegarde.",
+    )
+
+    nouveau_chargement = int(nouveau_chargement)
+
+    if nouveau_chargement != valeur_actuelle:
+        vaisseaux_df = obtenir_vaisseaux_brouillon()
+        vaisseaux_df.at[index_vaisseau, "Chargement"] = nouveau_chargement
+        mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
+
+
+def calculer_detail_pointage_joueur(joueur):
+    """Crée un log détaillé du calcul du pointage pour un joueur."""
+    joueur = str(joueur).strip()
+    joueur_clean = nom_normalise(joueur)
+
+    vaisseaux_df = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+    touches_df = st.session_state.touches.copy()
+    touches_df.index = touches_df.index.astype(str).str.strip()
+    touches_df.columns = [str(col).strip() for col in touches_df.columns]
+
+    colonne_joueur = trouver_colonne_joueur(touches_df, joueur)
+
+    lignes_gagnees = []
+    lignes_perdues = []
+    total_gagne = 0.0
+    total_perdu = 0.0
+
+    for _, ship_row in vaisseaux_df.iterrows():
+        ship_id = str(ship_row.get("Numéro", "")).strip()
+        proprietaire = str(ship_row.get("Joueurs", "")).strip()
+        type_vaisseau = str(ship_row.get("Vaisseau", "")).strip()
+
+        if not ship_id or ship_id not in touches_df.index:
+            continue
+
+        cout = float(ship_row.get("Coût", 0) or 0)
+        chargement = float(ship_row.get("Chargement", 0) or 0)
+        bonus = float(ship_row.get("Bonus", 0) or 0)
+        coque = float(ship_row.get("Coque", 0) or 0)
+        boucliers = float(ship_row.get("Boucliers", 0) or 0)
+
+        force = calculer_force(cout, chargement, bonus)
+        valeur_marginale = calculer_valeur_marginale(force, coque, boucliers)
+
+        # Points gagnés par ce joueur contre ce vaisseau.
+        if colonne_joueur is not None:
+            touches_causees = int(touches_df.loc[ship_id, colonne_joueur])
+            if touches_causees != 0:
+                points = touches_causees * valeur_marginale
+                total_gagne += points
+                lignes_gagnees.append(
+                    f"{joueur} a touché {touches_causees} fois le vaisseau {ship_id} "
+                    f"({type_vaisseau}) qui appartient à {proprietaire}: {points:.2f} PV gagnés."
+                )
+
+        # Points perdus par ce joueur quand son vaisseau est touché.
+        if nom_normalise(proprietaire) == joueur_clean:
+            for source in touches_df.columns:
+                touches_recues = int(touches_df.loc[ship_id, source])
+                if touches_recues == 0:
+                    continue
+
+                points = touches_recues * valeur_marginale
+                total_perdu += points
+
+                if nom_normalise(source) == nom_normalise(COLONNE_ENVIRONNEMENT):
+                    source_txt = "l'environnement"
+                else:
+                    source_txt = str(source)
+
+                lignes_perdues.append(
+                    f"{joueur} a été touché {touches_recues} fois sur son vaisseau {ship_id} "
+                    f"({type_vaisseau}) par {source_txt}: {points:.2f} PV perdus."
+                )
+
+    bonus_pv = int(st.session_state.bonus_points.get(joueur, 0))
+    total_individuel = total_gagne - total_perdu + bonus_pv
+
+    return {
+        "gains": lignes_gagnees,
+        "pertes": lignes_perdues,
+        "bonus_pv": bonus_pv,
+        "total_gagne": round(total_gagne, 2),
+        "total_perdu": round(total_perdu, 2),
+        "total_individuel": round(total_individuel, 2),
+    }
+
+
+def afficher_log_detail_pointage(joueur_nom):
+    """Affiche les détails du calcul sous forme de log lisible."""
+    detail = calculer_detail_pointage_joueur(joueur_nom)
+
+    lignes_html = [
+        "<div class='calc-log'>",
+        f"<div class='calc-log-title'>Détail du calcul — {html.escape(joueur_nom)}</div>",
+        "<div class='calc-log-line'>Formule : points individuels = attaques infligées − dommages reçus + bonus PV.</div>",
+        "<div class='calc-log-section'>Points gagnés</div>",
+    ]
+
+    if detail["gains"]:
+        for ligne in detail["gains"]:
+            lignes_html.append(f"<div class='calc-log-line'>• {html.escape(ligne)}</div>")
+    else:
+        lignes_html.append("<div class='calc-log-line'>• Aucune touche infligée par ce joueur.</div>")
+
+    lignes_html.append("<div class='calc-log-section'>Points perdus</div>")
+
+    if detail["pertes"]:
+        for ligne in detail["pertes"]:
+            lignes_html.append(f"<div class='calc-log-line'>• {html.escape(ligne)}</div>")
+    else:
+        lignes_html.append("<div class='calc-log-line'>• Aucun dommage reçu par ce joueur.</div>")
+
+    bonus_pv = detail["bonus_pv"]
+    lignes_html.extend([
+        "<div class='calc-log-section'>Bonus</div>",
+        f"<div class='calc-log-line'>• {html.escape(joueur_nom)} gagne {bonus_pv} PV bonus de mission.</div>",
+        "<div class='calc-log-total'>",
+        f"Total : {detail['total_gagne']:.2f} − {detail['total_perdu']:.2f} + {bonus_pv} = {detail['total_individuel']:.2f} PV individuels.",
+        "</div>",
+        "</div>",
+    ])
+
+    st.markdown("".join(lignes_html), unsafe_allow_html=True)
+
+
 def synchroniser_table_touches():
     """Synchronise les lignes/colonnes de touches avec les joueurs et vaisseaux actuels."""
     joueurs = joueurs_actuels()
@@ -958,6 +1422,18 @@ if "derniere_lecture_google" not in st.session_state:
 if "gm_authentifie" not in st.session_state:
     st.session_state.gm_authentifie = False
 
+if "confirm_sauvegarde_manuelle" not in st.session_state:
+    st.session_state.confirm_sauvegarde_manuelle = False
+
+if "detail_joueur_selectionne" not in st.session_state:
+    st.session_state.detail_joueur_selectionne = None
+
+if "vaisseaux_brouillon" not in st.session_state:
+    st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+
+if "vaisseaux_brouillon_modifie" not in st.session_state:
+    st.session_state.vaisseaux_brouillon_modifie = False
+
 st.session_state.joueurs = remplir_equipes_manquantes(st.session_state.joueurs)
 st.session_state.vaisseaux = nettoyer_vaisseaux(st.session_state.vaisseaux)
 synchroniser_table_touches()
@@ -1049,9 +1525,24 @@ else:
             st.sidebar.success("Données chargées.")
             st.rerun()
 
-        if st.sidebar.button("Sauvegarder vers Google Sheets"):
-            sauvegarder_donnees_google_sheets(sheet)
-            st.sidebar.success("Données sauvegardées.")
+        if not st.session_state.confirm_sauvegarde_manuelle:
+            if st.sidebar.button("Sauvegarder vers Google Sheets"):
+                st.session_state.confirm_sauvegarde_manuelle = True
+                st.rerun()
+        else:
+            st.sidebar.warning(
+                "Confirmer la sauvegarde? Cela va remplacer les données dans Google Sheets avec l'état actuel de l'app."
+            )
+            col_confirmer, col_annuler = st.sidebar.columns(2)
+
+            if col_confirmer.button("Oui", key="confirmer_sauvegarde_google"):
+                sauvegarder_donnees_google_sheets(sheet)
+                st.session_state.confirm_sauvegarde_manuelle = False
+                st.sidebar.success("Données sauvegardées.")
+
+            if col_annuler.button("Annuler", key="annuler_sauvegarde_google"):
+                st.session_state.confirm_sauvegarde_manuelle = False
+                st.rerun()
 
     except Exception as e:
         st.sidebar.error("Connexion Google Sheets impossible.")
@@ -1066,79 +1557,129 @@ if page == "Préparation de jeu":
     st.header("Préparation de jeu")
 
     st.subheader("Joueurs")
-    st.write("Entre les joueurs et choisis leur équipe. Les équipes sont numérotées de 1 à 11.")
+    st.write(
+        "Entre les noms des joueurs, puis utilise les flèches pour changer l'équipe. "
+        "Les flèches évitent d'avoir à entrer les numéros d'équipe au clavier."
+    )
 
     joueurs_base = remplir_equipes_manquantes(st.session_state.joueurs)
+    joueurs_noms_base = joueurs_base[["Joueur"]].copy()
 
     with st.form("form_joueurs"):
         joueurs_temp = st.data_editor(
-            joueurs_base,
+            joueurs_noms_base,
             num_rows="dynamic",
             use_container_width=True,
             hide_index=True,
             column_config={
-                "Joueur": st.column_config.TextColumn("Joueur", required=True),
-                "Équipe": st.column_config.NumberColumn(
-                    "Équipe",
-                    min_value=1,
-                    max_value=11,
-                    step=1,
-                    required=True,
-                ),
+                "Joueur": st.column_config.TextColumn("Joueur", required=False),
             },
             key="joueurs_editor",
         )
 
-        enregistrer_joueurs = st.form_submit_button("Enregistrer les joueurs")
+        enregistrer_joueurs = st.form_submit_button("Mettre à jour la liste des joueurs")
 
     if enregistrer_joueurs:
-        st.session_state.joueurs = remplir_equipes_manquantes(joueurs_temp)
+        st.session_state.joueurs = mettre_a_jour_liste_joueurs(joueurs_temp)
         synchroniser_table_touches()
         sauvegarder_auto("Joueurs enregistrés et sauvegardés dans Google Sheets.")
+        st.rerun()
+
+    joueurs_courants = remplir_equipes_manquantes(st.session_state.joueurs.copy())
+
+    if joueurs_courants.empty or joueurs_courants["Joueur"].dropna().astype(str).str.strip().eq("").all():
+        st.info("Ajoute au moins un joueur dans le tableau ci-dessus.")
+    else:
+        st.markdown("**Équipes des joueurs**")
+
+        for _, joueur_row in joueurs_courants.iterrows():
+            joueur = str(joueur_row["Joueur"]).strip()
+            if not joueur:
+                continue
+
+            equipe = int(joueur_row["Équipe"])
+            cle_joueur = cle_streamlit(joueur)
+
+            with st.container(border=True, key=f"prep_player_card_{cle_joueur}"):
+                st.markdown(
+                    f"<div class='prep-card-title'>{html.escape(joueur)}</div>"
+                    f"<div class='prep-card-subtitle'>Changer l'équipe avec les flèches.</div>",
+                    unsafe_allow_html=True,
+                )
+
+                afficher_toggle_simple(
+                    "Équipe",
+                    equipe,
+                    f"player_team_{cle_joueur}",
+                    lambda joueur=joueur: ajuster_equipe_joueur(joueur, -1),
+                    lambda joueur=joueur: ajuster_equipe_joueur(joueur, 1),
+                )
 
     st.divider()
 
     st.subheader("Vaisseaux")
-    st.write("Le tableau est fixe de A à K. Choisis le joueur dans la liste, puis ajuste chaque vaisseau au besoin.")
+    st.write(
+        "Une carte par vaisseau, de A à K. Les changements restent en brouillon. "
+        "Quand tu as terminé, clique sur Appliquer et sauvegarder les vaisseaux."
+    )
 
+    # Le brouillon permet de faire plusieurs changements sans sauvegarder après chaque bouton.
+    vaisseaux_base = obtenir_vaisseaux_brouillon()
     joueurs_options = [""] + joueurs_actuels()
-    vaisseaux_base = nettoyer_vaisseaux(st.session_state.vaisseaux)
 
-    with st.form("form_vaisseaux"):
-        vaisseaux_temp = st.data_editor(
-            vaisseaux_base,
-            num_rows="fixed",
-            use_container_width=True,
-            height=460,
-            hide_index=True,
-            column_config={
-                "Numéro": st.column_config.TextColumn("Numéro", disabled=True),
-                "Joueurs": st.column_config.SelectboxColumn("Joueurs", options=joueurs_options),
-                "Vaisseau": st.column_config.SelectboxColumn("Vaisseau", options=list(VAISSEAUX.keys())),
-                "Coût": st.column_config.NumberColumn("Coût", min_value=0, step=1),
-                "Chargement": st.column_config.NumberColumn("Chargement", min_value=0, step=1),
-                "Bonus": st.column_config.NumberColumn("Bonus", step=1),
-                "Coque": st.column_config.NumberColumn("Coque", min_value=0, step=1),
-                "Boucliers": st.column_config.NumberColumn("Boucliers", min_value=0, step=1),
-            },
-            key="vaisseaux_editor",
-        )
+    if st.session_state.vaisseaux_brouillon_modifie:
+        st.warning("Changements de vaisseaux non sauvegardés. Les calculs seront mis à jour quand tu cliqueras sur Appliquer et sauvegarder les vaisseaux.")
 
-        col1, col2 = st.columns(2)
-        with col1:
-            enregistrer_vaisseaux = st.form_submit_button("Enregistrer les vaisseaux")
-        with col2:
-            remplir_stats = st.form_submit_button("Remplir les stats par défaut")
+    for idx, ship_row in vaisseaux_base.iterrows():
+        ship_id = str(ship_row["Numéro"]).strip()
+        proprietaire = str(ship_row["Joueurs"]).strip()
+        proprietaire_affichage = proprietaire if proprietaire else "— Non assigné —"
+        type_vaisseau = str(ship_row["Vaisseau"]).strip()
+        cle_ship = cle_streamlit(f"{idx}_{ship_id}")
 
-    if enregistrer_vaisseaux:
-        st.session_state.vaisseaux = nettoyer_vaisseaux(vaisseaux_temp)
-        synchroniser_table_touches()
-        sauvegarder_auto("Vaisseaux enregistrés et sauvegardés dans Google Sheets.")
+        with st.container(border=True, key=f"prep_ship_card_{cle_ship}"):
+            st.markdown(
+                f"<div class='prep-card-title'>Vaisseau {html.escape(ship_id)}</div>"
+                f"<div class='prep-card-subtitle'>{html.escape(type_vaisseau)}</div>",
+                unsafe_allow_html=True,
+            )
 
-    if remplir_stats:
-        st.session_state.vaisseaux = appliquer_stats_vaisseau(vaisseaux_temp)
-        synchroniser_table_touches()
-        sauvegarder_auto("Stats par défaut ajoutées et sauvegardées dans Google Sheets.")
+            afficher_toggle_simple(
+                "Joueur assigné",
+                proprietaire_affichage,
+                f"ship_owner_{cle_ship}",
+                lambda idx=idx: ajuster_assignation_vaisseau(idx, -1),
+                lambda idx=idx: ajuster_assignation_vaisseau(idx, 1),
+            )
+
+            afficher_toggle_simple(
+                "Type",
+                type_vaisseau,
+                f"ship_type_{cle_ship}",
+                lambda idx=idx: ajuster_type_vaisseau(idx, -1),
+                lambda idx=idx: ajuster_type_vaisseau(idx, 1),
+            )
+
+            if st.button("Stats par défaut", key=f"stats_defaut_{cle_ship}", use_container_width=True):
+                appliquer_stats_vaisseau_unique(idx)
+
+            st.markdown("**Valeurs du vaisseau**")
+
+            afficher_controle_stat_vaisseau(idx, "Valeur de base du vaisseau", "Coût")
+            afficher_controle_stat_vaisseau(idx, "Bonus", "Bonus")
+            afficher_controle_stat_vaisseau(idx, "Coque", "Coque")
+            afficher_controle_stat_vaisseau(idx, "Boucliers", "Boucliers")
+            afficher_input_chargement_vaisseau(idx, cle_ship)
+
+    st.markdown("---")
+
+    col_save, col_reset = st.columns(2)
+    with col_save:
+        if st.button("Appliquer et sauvegarder les vaisseaux", type="primary", use_container_width=True):
+            enregistrer_vaisseaux_brouillon()
+    with col_reset:
+        if st.button("Annuler les changements de vaisseaux", type="secondary", use_container_width=True):
+            reinitialiser_vaisseaux_brouillon()
 
     st.divider()
     st.subheader("Résumé de force par équipe")
@@ -1298,6 +1839,8 @@ elif page == "Tableau de classement":
                 "Équipe",
                 "Points d'attaque",
                 "Dommages reçus",
+                "Bonus PV",
+                "Points de victoire individuels",
                 "Points de victoire d'équipe",
                 "Rang",
                 "Crédits",
@@ -1319,13 +1862,17 @@ elif page == "Tableau de classement":
             classe_badge = "rank-badge leader" if est_leader else "rank-badge"
             etiquette_leader = "<div class='leader-banner'>🏆 EN TÊTE</div>" if est_leader else ""
 
-            nom_joueur_html = html.escape(str(row["Joueur"]))
+            joueur_nom = str(row["Joueur"])
+            nom_joueur_html = html.escape(joueur_nom)
             credits_html = html.escape(str(credits))
             xp_html = html.escape(str(xp))
             equipe_html = html.escape(str(int(row["Équipe"])))
+            points_equipe = float(row["Points de victoire d'équipe"])
+            points_individuels = float(row["Points de victoire individuels"])
+            points_attaque = float(row["Points d'attaque"])
+            dommages_recus = float(row["Dommages reçus"])
+            bonus_pv = int(row["Bonus PV"])
 
-            # Important: this HTML is intentionally built without indented lines.
-            # Indented multiline HTML can be interpreted by Markdown as a code block.
             carte_html = "".join([
                 f'<div class="{classe_carte}">',
                 etiquette_leader,
@@ -1339,10 +1886,12 @@ elif page == "Tableau de classement":
                 f'<div class="mobile-card-subtitle">Équipe {equipe_html}</div>',
                 '</div>',
                 '</div>',
-                f'<div class="score-big">{row["Points de victoire d'équipe"]:.2f} pts équipe</div>',
+                f'<div class="score-big">{points_equipe:.2f} pts équipe</div>',
                 '<div class="small-muted">',
-                f'Attaques infligées : {row["Points d'attaque"]:.2f}<br>',
-                f'Dommages reçus : {row["Dommages reçus"]:.2f}<br>',
+                f'Points individuels : {points_individuels:.2f}<br>',
+                f'Attaques infligées : {points_attaque:.2f}<br>',
+                f'Dommages reçus : {dommages_recus:.2f}<br>',
+                f'Bonus PV : {bonus_pv}<br>',
                 f'Crédits : {credits_html} &nbsp; | &nbsp; XP : {xp_html}',
                 '</div>',
                 '</div>',
@@ -1350,12 +1899,27 @@ elif page == "Tableau de classement":
 
             st.markdown(carte_html, unsafe_allow_html=True)
 
+            cle_joueur = cle_streamlit(joueur_nom)
+            selection_actuelle = st.session_state.detail_joueur_selectionne
+            texte_bouton = "Cacher les détails du calcul" if selection_actuelle == joueur_nom else "Voir les détails du calcul"
+
+            if st.button(texte_bouton, key=f"details_calc_{cle_joueur}", use_container_width=True):
+                if st.session_state.detail_joueur_selectionne == joueur_nom:
+                    st.session_state.detail_joueur_selectionne = None
+                else:
+                    st.session_state.detail_joueur_selectionne = joueur_nom
+                st.rerun()
+
+            if st.session_state.detail_joueur_selectionne == joueur_nom:
+                afficher_log_detail_pointage(joueur_nom)
+
         with st.expander("Voir le tableau détaillé"):
             styled_classement = (
                 affichage_df.style.format(
                     {
                         "Points d'attaque": "{:.2f}",
                         "Dommages reçus": "{:.2f}",
+                        "Points de victoire individuels": "{:.2f}",
                         "Points de victoire d'équipe": "{:.2f}",
                     }
                 ).set_properties(
@@ -1368,12 +1932,14 @@ elif page == "Tableau de classement":
                 styled_classement,
                 use_container_width=True,
                 hide_index=True,
-                height=min(320, 38 + (len(affichage_df) + 1) * 36),
+                height=min(360, 38 + (len(affichage_df) + 1) * 36),
                 column_config={
                     "Joueur": st.column_config.TextColumn("Joueur", width="small"),
                     "Équipe": st.column_config.NumberColumn("Équipe", width="small"),
                     "Points d'attaque": st.column_config.NumberColumn("Attaques", width="small"),
                     "Dommages reçus": st.column_config.NumberColumn("Dommages", width="small"),
+                    "Bonus PV": st.column_config.NumberColumn("Bonus PV", width="small"),
+                    "Points de victoire individuels": st.column_config.NumberColumn("Pts indiv.", width="small"),
                     "Points de victoire d'équipe": st.column_config.NumberColumn("Pts équipe", width="small"),
                     "Rang": st.column_config.NumberColumn("Rang", width="small"),
                     "Crédits": st.column_config.TextColumn("Crédits", width="small"),
