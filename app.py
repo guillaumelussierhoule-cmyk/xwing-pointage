@@ -540,6 +540,61 @@ def appliquer_style_mobile():
                 padding-top: 0 !important;
                 line-height: 2.25rem !important;
             }
+
+            /* Garde aussi les contrôles de préparation sur une seule ligne. */
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] {
+                display: flex !important;
+                flex-direction: row !important;
+                flex-wrap: nowrap !important;
+                align-items: center !important;
+                gap: 0.35rem !important;
+                width: 100% !important;
+                overflow: visible !important;
+            }
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] > div,
+            div[class*="st-key-prep_control_"] [data-testid="column"] {
+                min-width: 0 !important;
+                width: auto !important;
+                padding-left: 0 !important;
+                padding-right: 0 !important;
+            }
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] > div:nth-child(1) {
+                flex: 1 1 auto !important;
+            }
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] > div:nth-child(2),
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] > div:nth-child(4) {
+                flex: 0 0 2.35rem !important;
+                max-width: 2.35rem !important;
+            }
+            div[class*="st-key-prep_control_"] [data-testid="stHorizontalBlock"] > div:nth-child(3) {
+                flex: 0 0 4.3rem !important;
+                max-width: 4.3rem !important;
+            }
+            div[class*="st-key-prep_control_"] div.stButton > button {
+                min-height: 2.25rem !important;
+                height: 2.25rem !important;
+                width: 2.25rem !important;
+                padding: 0 !important;
+                border-radius: 0.55rem !important;
+            }
+            div[class*="st-key-prep_control_"] .toggle-value,
+            div[class*="st-key-prep_control_"] .stat-value {
+                font-size: 1.05rem !important;
+                padding-top: 0 !important;
+                line-height: 2.25rem !important;
+                min-height: 2.25rem !important;
+                overflow: hidden !important;
+                white-space: nowrap !important;
+                text-overflow: ellipsis !important;
+            }
+            div[class*="st-key-prep_control_ship_stat_"] [data-testid="stHorizontalBlock"] > div:nth-child(3) {
+                flex: 0 0 2.7rem !important;
+                max-width: 2.7rem !important;
+            }
+            div[class*="st-key-prep_control_ship_stat_"] .stat-value {
+                font-size: 1.25rem !important;
+                font-weight: 900 !important;
+            }
         }
         </style>
         """,
@@ -983,16 +1038,19 @@ def ajuster_stat_vaisseau(index_vaisseau, colonne, delta):
 
 def afficher_toggle_simple(etiquette, valeur, key_base, action_moins, action_plus):
     """Affiche une ligne compacte avec flèche gauche, valeur, flèche droite."""
-    cols = st.columns([2.25, 0.55, 1.55, 0.55])
-    cols[0].markdown(f"**{etiquette}**")
+    # Le conteneur avec clé permet au CSS de garder les flèches et la valeur
+    # sur une seule ligne sur Android, comme dans la page Pointage.
+    with st.container(key=f"prep_control_{key_base}"):
+        cols = st.columns([2.25, 0.55, 1.55, 0.55])
+        cols[0].markdown(f"**{etiquette}**")
 
-    if cols[1].button("‹", key=f"{key_base}_prev", use_container_width=True):
-        action_moins()
+        if cols[1].button("‹", key=f"{key_base}_prev", use_container_width=True):
+            action_moins()
 
-    cols[2].markdown(f"<div class='toggle-value'>{html.escape(str(valeur))}</div>", unsafe_allow_html=True)
+        cols[2].markdown(f"<div class='toggle-value'>{html.escape(str(valeur))}</div>", unsafe_allow_html=True)
 
-    if cols[3].button("›", key=f"{key_base}_next", use_container_width=True):
-        action_plus()
+        if cols[3].button("›", key=f"{key_base}_next", use_container_width=True):
+            action_plus()
 
 
 def afficher_controle_stat_vaisseau(index_vaisseau, etiquette, colonne):
@@ -1001,16 +1059,19 @@ def afficher_controle_stat_vaisseau(index_vaisseau, etiquette, colonne):
     valeur = int(float(vaisseaux_df.at[index_vaisseau, colonne]))
     cle = cle_streamlit(f"{index_vaisseau}_{colonne}")
 
-    cols = st.columns([2.25, 0.55, 0.85, 0.55])
-    cols[0].markdown(f"**{etiquette}**")
+    # Même principe que afficher_toggle_simple : le conteneur avec clé garde
+    # le bouton -, la valeur et le bouton + sur une seule ligne sur téléphone.
+    with st.container(key=f"prep_control_ship_stat_{cle}"):
+        cols = st.columns([2.25, 0.55, 0.85, 0.55])
+        cols[0].markdown(f"**{etiquette}**")
 
-    if cols[1].button("−", key=f"ship_stat_minus_{cle}", use_container_width=True):
-        ajuster_stat_vaisseau(index_vaisseau, colonne, -1)
+        if cols[1].button("−", key=f"ship_stat_minus_{cle}", use_container_width=True):
+            ajuster_stat_vaisseau(index_vaisseau, colonne, -1)
 
-    cols[2].markdown(f"<div class='stat-value'>{valeur}</div>", unsafe_allow_html=True)
+        cols[2].markdown(f"<div class='stat-value'>{valeur}</div>", unsafe_allow_html=True)
 
-    if cols[3].button("+", key=f"ship_stat_plus_{cle}", use_container_width=True):
-        ajuster_stat_vaisseau(index_vaisseau, colonne, 1)
+        if cols[3].button("+", key=f"ship_stat_plus_{cle}", use_container_width=True):
+            ajuster_stat_vaisseau(index_vaisseau, colonne, 1)
 
 
 def afficher_input_chargement_vaisseau(index_vaisseau, cle_ship):
