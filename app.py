@@ -326,6 +326,71 @@ def appliquer_style_mobile():
             opacity: 0.72;
             font-size: 0.8rem;
         }
+        .health-summary {
+            margin-top: 0.55rem;
+            margin-bottom: 0.75rem;
+            padding: 0.45rem 0.55rem;
+            border: 1px solid rgba(255,255,255,0.16);
+            border-radius: 12px;
+            background: rgba(0,0,0,0.16);
+            font-size: 0.74rem;
+            line-height: 1.15rem;
+            color: rgba(242,245,255,0.82);
+        }
+        .health-summary-title {
+            font-size: 0.72rem;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: rgba(242,245,255,0.62);
+            margin-bottom: 0.22rem;
+        }
+        .health-line {
+            display: flex;
+            justify-content: space-between;
+            gap: 0.5rem;
+            border-top: 1px solid rgba(255,255,255,0.08);
+            padding-top: 0.2rem;
+            margin-top: 0.2rem;
+        }
+        .health-line:first-of-type {
+            border-top: 0;
+            padding-top: 0;
+            margin-top: 0;
+        }
+        .health-ship {
+            font-weight: 850;
+            color: rgba(242,245,255,0.92);
+        }
+        .health-value {
+            white-space: nowrap;
+            font-weight: 900;
+            color: rgba(242,245,255,0.94);
+        }
+        .rank-card .health-summary {
+            margin-top: 0.65rem;
+            margin-bottom: 0;
+            padding: 0.35rem 0.45rem;
+            border-color: rgba(255,255,255,0.10);
+            background: rgba(0,0,0,0.10);
+            font-size: 0.68rem;
+            line-height: 1.05rem;
+            color: rgba(242,245,255,0.68);
+        }
+        .rank-card .health-summary-title {
+            font-size: 0.64rem;
+            color: rgba(242,245,255,0.48);
+            margin-bottom: 0.12rem;
+        }
+        .rank-card .health-line {
+            border-top-color: rgba(255,255,255,0.06);
+            padding-top: 0.12rem;
+            margin-top: 0.12rem;
+        }
+        .rank-card .health-ship,
+        .rank-card .health-value {
+            color: rgba(242,245,255,0.76);
+        }
         .rank-card {
             position: relative;
             border: 2px solid rgba(255,255,255,0.30);
@@ -424,6 +489,18 @@ def appliquer_style_mobile():
             border-top: 1px solid rgba(255,255,255,0.14);
             font-weight: 900;
             color: rgba(242,245,255,0.96);
+        }
+        div[class*="st-key-details_calc_"] button {
+            min-height: 1.75rem !important;
+            height: 1.75rem !important;
+            max-height: 1.75rem !important;
+            padding: 0 0.55rem !important;
+            border-radius: 0.45rem !important;
+            font-size: 0.74rem !important;
+            font-weight: 750 !important;
+            opacity: 0.78;
+            border-color: rgba(255,255,255,0.14) !important;
+            background: rgba(255,255,255,0.05) !important;
         }
         div[class*="st-key-hit_minus_"] button,
         div[class*="st-key-hit_plus_"] button,
@@ -1220,6 +1297,93 @@ def afficher_log_detail_pointage(joueur_nom):
     st.markdown("".join(lignes_html), unsafe_allow_html=True)
 
 
+
+def calculer_etat_vaisseau(ship_row, touches_df: pd.DataFrame) -> dict:
+    """Calcule la vie restante d'un vaisseau selon les touches reçues."""
+    ship_id = str(ship_row.get("Numéro", "")).strip()
+    coque = float(ship_row.get("Coque", 0) or 0)
+    boucliers = float(ship_row.get("Boucliers", 0) or 0)
+    points_de_vie_total = coque + boucliers
+
+    if ship_id in touches_df.index:
+        touches_recues = pd.to_numeric(touches_df.loc[ship_id], errors="coerce").fillna(0).sum()
+    else:
+        touches_recues = 0
+
+    touches_recues_effectives = max(0, touches_recues)
+
+    if points_de_vie_total > 0:
+        morts = int(touches_recues_effectives // points_de_vie_total)
+        vie_actuelle = points_de_vie_total - (touches_recues_effectives % points_de_vie_total)
+        if touches_recues_effectives == 0:
+            vie_actuelle = points_de_vie_total
+    else:
+        morts = 0
+        vie_actuelle = 0
+
+    return {
+        "vie_actuelle": int(vie_actuelle),
+        "vie_totale": int(points_de_vie_total),
+        "morts": morts,
+        "touches_recues": int(touches_recues),
+    }
+
+
+def construire_resume_vaisseaux_joueur_html(
+    joueur,
+    vaisseaux_df: pd.DataFrame,
+    touches_df: pd.DataFrame,
+    titre="Vaisseaux contrôlés",
+):
+    """Retourne un petit résumé HTML des vaisseaux contrôlés par un joueur."""
+    joueur_clean = nom_normalise(joueur)
+    lignes = []
+
+    for _, ship_row in vaisseaux_df.iterrows():
+        proprietaire = str(ship_row.get("Joueurs", "")).strip()
+        if nom_normalise(proprietaire) != joueur_clean:
+            continue
+
+        ship_id = html.escape(str(ship_row.get("Numéro", "")).strip())
+        type_vaisseau = html.escape(str(ship_row.get("Vaisseau", "")).strip())
+        etat = calculer_etat_vaisseau(ship_row, touches_df)
+        morts_txt = f" · {etat['morts']} mort" + ("s" if etat["morts"] > 1 else "") if etat["morts"] > 0 else ""
+
+        lignes.append(
+            "".join([
+                '<div class="health-line">',
+                f'<span><span class="health-ship">{ship_id}</span> · {type_vaisseau}</span>',
+                f'<span class="health-value">Vie {etat["vie_actuelle"]}/{etat["vie_totale"]}{morts_txt}</span>',
+                '</div>',
+            ])
+        )
+
+    titre_html = html.escape(str(titre))
+
+    if not lignes:
+        return "".join([
+            '<div class="health-summary">',
+            f'<div class="health-summary-title">{titre_html}</div>',
+            'Aucun vaisseau assigné.',
+            '</div>',
+        ])
+
+    return "".join([
+        '<div class="health-summary">',
+        f'<div class="health-summary-title">{titre_html}</div>',
+        *lignes,
+        '</div>',
+    ])
+
+
+def afficher_resume_vaisseaux_joueur(joueur, vaisseaux_df: pd.DataFrame, touches_df: pd.DataFrame):
+    """Affiche un petit résumé des vaisseaux contrôlés par un joueur dans la page Pointage."""
+    st.markdown(
+        construire_resume_vaisseaux_joueur_html(joueur, vaisseaux_df, touches_df),
+        unsafe_allow_html=True,
+    )
+
+
 def synchroniser_table_touches():
     """Synchronise les lignes/colonnes de touches avec les joueurs et vaisseaux actuels."""
     joueurs = joueurs_actuels()
@@ -1811,6 +1975,7 @@ elif page == "Pointage":
                         f"<div class='ship-owner'>Équipe : {equipe_attaquant}</div>",
                         unsafe_allow_html=True,
                     )
+                    afficher_resume_vaisseaux_joueur(attaquant, vaisseaux_assignes, touches_actuelles)
 
                 st.markdown("**Touches infligées**")
 
@@ -1913,6 +2078,11 @@ elif page == "Tableau de classement":
             affichage_df["Crédits"] = "?"
             affichage_df["XP"] = "?"
 
+        vaisseaux_resume_df = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
+        touches_resume_df = st.session_state.touches.copy()
+        touches_resume_df.index = touches_resume_df.index.astype(str).str.strip()
+        touches_resume_df.columns = [str(col).strip() for col in touches_resume_df.columns]
+
         # Mobile-friendly cards with a clear rank badge
         for _, row in affichage_df.iterrows():
             credits = row["Crédits"]
@@ -1933,6 +2103,13 @@ elif page == "Tableau de classement":
             points_attaque = float(row["Points d'attaque"])
             dommages_recus = float(row["Dommages reçus"])
             bonus_pv = int(row["Bonus PV"])
+
+            resume_vaisseaux_html = construire_resume_vaisseaux_joueur_html(
+                joueur_nom,
+                vaisseaux_resume_df,
+                touches_resume_df,
+                titre="Vie des vaisseaux",
+            )
 
             carte_html = "".join([
                 f'<div class="{classe_carte}">',
@@ -1955,6 +2132,7 @@ elif page == "Tableau de classement":
                 f'Bonus PV : {bonus_pv}<br>',
                 f'Crédits : {credits_html} &nbsp; | &nbsp; XP : {xp_html}',
                 '</div>',
+                resume_vaisseaux_html,
                 '</div>',
             ])
 
@@ -1962,14 +2140,16 @@ elif page == "Tableau de classement":
 
             cle_joueur = cle_streamlit(joueur_nom)
             selection_actuelle = st.session_state.detail_joueur_selectionne
-            texte_bouton = "Cacher les détails du calcul" if selection_actuelle == joueur_nom else "Voir les détails du calcul"
+            texte_bouton = "Masquer détails" if selection_actuelle == joueur_nom else "Détails du calcul"
 
-            if st.button(texte_bouton, key=f"details_calc_{cle_joueur}", use_container_width=True):
-                if st.session_state.detail_joueur_selectionne == joueur_nom:
-                    st.session_state.detail_joueur_selectionne = None
-                else:
-                    st.session_state.detail_joueur_selectionne = joueur_nom
-                st.rerun()
+            detail_cols = st.columns([0.62, 1.38])
+            with detail_cols[0]:
+                if st.button(texte_bouton, key=f"details_calc_{cle_joueur}", use_container_width=True):
+                    if st.session_state.detail_joueur_selectionne == joueur_nom:
+                        st.session_state.detail_joueur_selectionne = None
+                    else:
+                        st.session_state.detail_joueur_selectionne = joueur_nom
+                    st.rerun()
 
             if st.session_state.detail_joueur_selectionne == joueur_nom:
                 afficher_log_detail_pointage(joueur_nom)
