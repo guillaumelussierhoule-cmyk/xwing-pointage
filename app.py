@@ -98,6 +98,9 @@ def charger_donnees_google_sheets(sheet):
         st.session_state.vaisseaux = nettoyer_vaisseaux(vaisseaux_df)
         st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
         st.session_state.vaisseaux_brouillon_modifie = False
+        st.session_state.vaisseaux_brouillon_revision = (
+            st.session_state.get("vaisseaux_brouillon_revision", 0) + 1
+        )
 
     if not touches_df.empty:
         if "Vaisseau" in touches_df.columns:
@@ -310,6 +313,22 @@ def appliquer_style_mobile():
         .small-muted {
             opacity: 0.72;
             font-size: 0.8rem;
+        }
+        .target-ship-info {
+            line-height: 1;
+            margin: 0;
+            padding: 0.05rem 0;
+        }
+        .target-ship-heading {
+            font-size: 0.95rem;
+            line-height: 1.05rem;
+            margin: 0;
+        }
+        .target-ship-meta {
+            opacity: 0.72;
+            font-size: 0.8rem;
+            line-height: 0.9rem;
+            margin: 0;
         }
         .hit-value {
             text-align: center;
@@ -525,6 +544,43 @@ def appliquer_style_mobile():
             font-size: 0.85rem;
             margin-bottom: 0.65rem;
         }
+        .ship-assignment-label {
+            color: rgba(226, 232, 240, 0.82);
+            font-size: 0.78rem;
+            font-weight: 850;
+            letter-spacing: 0.06em;
+            margin-bottom: 0.35rem;
+            text-transform: uppercase;
+        }
+        div[class*="st-key-prep_ship_assignment_"] {
+            border: 1px solid rgba(96, 165, 250, 0.48);
+            border-radius: 14px;
+            padding: 0.7rem 0.75rem 0.8rem;
+            margin: 0.35rem 0 0.7rem;
+            background: linear-gradient(135deg, rgba(30, 64, 175, 0.20), rgba(15, 23, 42, 0.72));
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+        }
+        div[class*="st-key-prep_ship_assignment_"] [data-baseweb="select"] > div {
+            min-height: 2.8rem;
+            border: 2px solid rgba(147, 197, 253, 0.62);
+            border-radius: 10px;
+            background: rgba(7, 11, 24, 0.82);
+        }
+        div[class*="st-key-prep_ship_assignment_"] [data-baseweb="select"] span {
+            font-size: 1.02rem;
+            font-weight: 850;
+        }
+        div[class*="st-key-prep_control_ship_type_"] {
+            padding: 0.15rem 0;
+            margin: 0 0 0.7rem;
+        }
+        div[class*="st-key-prep_control_ship_type_"] .toggle-value {
+            color: #f5f3ff;
+            font-size: 1rem;
+            line-height: 1.15rem;
+            padding-top: 0.3rem;
+            white-space: normal;
+        }
         .toggle-value {
             text-align: center;
             font-size: 1.05rem;
@@ -672,6 +728,22 @@ def appliquer_style_mobile():
                 font-size: 1.25rem !important;
                 font-weight: 900 !important;
             }
+            div[class*="st-key-prep_control_ship_type_"] [data-testid="stHorizontalBlock"] > div:nth-child(1) {
+                flex: 0 0 3.25rem !important;
+                max-width: 3.25rem !important;
+            }
+            div[class*="st-key-prep_control_ship_type_"] [data-testid="stHorizontalBlock"] > div:nth-child(3) {
+                flex: 1 1 auto !important;
+                max-width: none !important;
+            }
+            div[class*="st-key-prep_control_ship_type_"] .toggle-value {
+                line-height: 1.08rem !important;
+                min-height: 2.25rem !important;
+                padding-top: 0.08rem !important;
+                white-space: normal !important;
+                overflow: visible !important;
+                text-overflow: clip !important;
+            }
         }
         </style>
         """,
@@ -731,6 +803,9 @@ VAISSEAUX_PAR_DEFAUT = pd.DataFrame(
         "Boucliers": [1, 1, 1, 1, 0, 0, 4, 3, 3, 3, 0],
     }
 )
+
+VAISSEAUX_TYPE_VERROUILLE = set("ABCDGHIJ")
+TYPES_TIE_EF = ["TIE/in Interceptor", "TIE/fo Fighter"]
 
 
 # -----------------------------------
@@ -1037,6 +1112,9 @@ def reinitialiser_vaisseaux_brouillon():
     """Annule les changements non sauvegardés des cartes de vaisseaux."""
     st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
     st.session_state.vaisseaux_brouillon_modifie = False
+    st.session_state.vaisseaux_brouillon_revision = (
+        st.session_state.get("vaisseaux_brouillon_revision", 0) + 1
+    )
     st.rerun()
 
 
@@ -1045,30 +1123,34 @@ def enregistrer_vaisseaux_brouillon():
     st.session_state.vaisseaux = nettoyer_vaisseaux(st.session_state.vaisseaux_brouillon.copy())
     st.session_state.vaisseaux_brouillon = nettoyer_vaisseaux(st.session_state.vaisseaux.copy())
     st.session_state.vaisseaux_brouillon_modifie = False
+    st.session_state.vaisseaux_brouillon_revision = (
+        st.session_state.get("vaisseaux_brouillon_revision", 0) + 1
+    )
     synchroniser_table_touches()
     sauvegarder_auto("Vaisseaux appliqués et sauvegardés dans Google Sheets.")
     st.rerun()
 
 
-def ajuster_assignation_vaisseau(index_vaisseau, delta):
-    """Change le joueur assigné à un vaisseau avec des flèches, sans sauvegarde immédiate."""
+def assigner_joueur_vaisseau(index_vaisseau, joueur):
+    """Change le joueur assigné dans le brouillon, sans sauvegarde immédiate."""
     vaisseaux_df = obtenir_vaisseaux_brouillon()
-    joueurs_options = [""] + joueurs_actuels()
-
-    valeur_actuelle = str(vaisseaux_df.at[index_vaisseau, "Joueurs"]).strip()
-    nouvelle_valeur = cycler_valeur(valeur_actuelle, joueurs_options, delta)
-
-    vaisseaux_df.at[index_vaisseau, "Joueurs"] = nouvelle_valeur
+    vaisseaux_df.at[index_vaisseau, "Joueurs"] = str(joueur).strip()
     mettre_a_jour_vaisseaux_brouillon(vaisseaux_df)
-    st.rerun()
 
 
 def ajuster_type_vaisseau(index_vaisseau, delta):
     """Change le type de vaisseau avec des flèches, sans sauvegarde immédiate."""
     vaisseaux_df = obtenir_vaisseaux_brouillon()
-    options = list(VAISSEAUX.keys())
+    ship_id = str(vaisseaux_df.at[index_vaisseau, "Numéro"]).strip().upper()
+
+    if ship_id in VAISSEAUX_TYPE_VERROUILLE:
+        return
+
+    options = TYPES_TIE_EF if ship_id in {"E", "F"} else list(VAISSEAUX.keys())
 
     valeur_actuelle = str(vaisseaux_df.at[index_vaisseau, "Vaisseau"]).strip()
+    if ship_id in {"E", "F"} and valeur_actuelle not in options:
+        valeur_actuelle = TYPES_TIE_EF[0]
     nouveau_type = cycler_valeur(valeur_actuelle, options, delta)
 
     vaisseaux_df.at[index_vaisseau, "Vaisseau"] = nouveau_type
@@ -1128,6 +1210,47 @@ def afficher_toggle_simple(etiquette, valeur, key_base, action_moins, action_plu
 
         if cols[3].button("›", key=f"{key_base}_next", use_container_width=True):
             action_plus()
+
+
+def afficher_select_assignation_vaisseau(index_vaisseau, ship_id, proprietaire):
+    """Affiche une liste de joueurs et conserve le choix dans le brouillon."""
+    joueurs_options = [""] + joueurs_actuels()
+    proprietaire = str(proprietaire).strip()
+
+    # Conserve un ancien propriétaire dans la liste jusqu'à ce que le maître de jeu
+    # choisisse de le remplacer, même si ce joueur a été retiré du tableau.
+    if proprietaire and proprietaire not in joueurs_options:
+        joueurs_options.append(proprietaire)
+
+    index_actuel = joueurs_options.index(proprietaire) if proprietaire in joueurs_options else 0
+    revision = st.session_state.get("vaisseaux_brouillon_revision", 0)
+    with st.container(key=f"prep_ship_assignment_{cle_streamlit(ship_id)}"):
+        st.markdown(
+            "<div class='ship-assignment-label'>Joueur assigné</div>",
+            unsafe_allow_html=True,
+        )
+        nouveau_proprietaire = st.selectbox(
+            "Joueur assigné",
+            options=joueurs_options,
+            index=index_actuel,
+            format_func=lambda valeur: valeur if valeur else "— Non assigné —",
+            key=f"ship_owner_select_{revision}_{cle_streamlit(ship_id)}",
+            label_visibility="collapsed",
+        )
+
+    if nouveau_proprietaire != proprietaire:
+        assigner_joueur_vaisseau(index_vaisseau, nouveau_proprietaire)
+
+
+def afficher_type_vaisseau_fixe(type_vaisseau, cle_ship):
+    """Affiche un type fixe avec la même présentation que les types modifiables."""
+    with st.container(key=f"prep_control_ship_type_locked_{cle_ship}"):
+        cols = st.columns([2.25, 0.55, 1.55, 0.55])
+        cols[0].markdown("**Type**")
+        cols[2].markdown(
+            f"<div class='toggle-value'>{html.escape(str(type_vaisseau))}</div>",
+            unsafe_allow_html=True,
+        )
 
 
 def afficher_controle_stat_vaisseau(index_vaisseau, etiquette, colonne):
@@ -1455,7 +1578,7 @@ def afficher_controle_bonus(joueur, etiquette, categorie, valeur):
     """Affiche un contrôle + / - pour un bonus."""
     cle = cle_streamlit(f"{categorie}_{joueur}")
     cols = st.columns([3.0, 0.55, 0.65, 0.55])
-    cols[0].markdown(f"**{etiquette}**")
+    cols[0].markdown(html.escape(str(etiquette)))
 
     if cols[1].button("−", key=f"bonus_minus_{cle}", use_container_width=True):
         ajuster_bonus(joueur, categorie, -1)
@@ -1659,6 +1782,9 @@ if "vaisseaux_brouillon" not in st.session_state:
 if "vaisseaux_brouillon_modifie" not in st.session_state:
     st.session_state.vaisseaux_brouillon_modifie = False
 
+if "vaisseaux_brouillon_revision" not in st.session_state:
+    st.session_state.vaisseaux_brouillon_revision = 0
+
 st.session_state.joueurs = remplir_equipes_manquantes(st.session_state.joueurs)
 st.session_state.vaisseaux = nettoyer_vaisseaux(st.session_state.vaisseaux)
 synchroniser_table_touches()
@@ -1850,40 +1976,38 @@ if page == "Préparation de jeu":
 
     # Le brouillon permet de faire plusieurs changements sans sauvegarder après chaque bouton.
     vaisseaux_base = obtenir_vaisseaux_brouillon()
-    joueurs_options = [""] + joueurs_actuels()
-
     if st.session_state.vaisseaux_brouillon_modifie:
         st.warning("Changements de vaisseaux non sauvegardés. Les calculs seront mis à jour quand tu cliqueras sur Appliquer et sauvegarder les vaisseaux.")
 
     for idx, ship_row in vaisseaux_base.iterrows():
         ship_id = str(ship_row["Numéro"]).strip()
         proprietaire = str(ship_row["Joueurs"]).strip()
-        proprietaire_affichage = proprietaire if proprietaire else "— Non assigné —"
         type_vaisseau = str(ship_row["Vaisseau"]).strip()
         cle_ship = cle_streamlit(f"{idx}_{ship_id}")
 
+        if ship_id in {"E", "F"} and type_vaisseau not in TYPES_TIE_EF:
+            type_vaisseau = TYPES_TIE_EF[0]
+            vaisseaux_base.at[idx, "Vaisseau"] = type_vaisseau
+            mettre_a_jour_vaisseaux_brouillon(vaisseaux_base)
+
         with st.container(border=True, key=f"prep_ship_card_{cle_ship}"):
             st.markdown(
-                f"<div class='prep-card-title'>Vaisseau {html.escape(ship_id)}</div>"
-                f"<div class='prep-card-subtitle'>{html.escape(type_vaisseau)}</div>",
+                f"<div class='prep-card-title'>Vaisseau {html.escape(ship_id)}</div>",
                 unsafe_allow_html=True,
             )
 
-            afficher_toggle_simple(
-                "Joueur assigné",
-                proprietaire_affichage,
-                f"ship_owner_{cle_ship}",
-                lambda idx=idx: ajuster_assignation_vaisseau(idx, -1),
-                lambda idx=idx: ajuster_assignation_vaisseau(idx, 1),
-            )
+            afficher_select_assignation_vaisseau(idx, ship_id, proprietaire)
 
-            afficher_toggle_simple(
-                "Type",
-                type_vaisseau,
-                f"ship_type_{cle_ship}",
-                lambda idx=idx: ajuster_type_vaisseau(idx, -1),
-                lambda idx=idx: ajuster_type_vaisseau(idx, 1),
-            )
+            if ship_id in VAISSEAUX_TYPE_VERROUILLE:
+                afficher_type_vaisseau_fixe(type_vaisseau, cle_ship)
+            else:
+                afficher_toggle_simple(
+                    "Type",
+                    type_vaisseau,
+                    f"ship_type_{cle_ship}",
+                    lambda idx=idx: ajuster_type_vaisseau(idx, -1),
+                    lambda idx=idx: ajuster_type_vaisseau(idx, 1),
+                )
 
             if st.button("Stats par défaut", key=f"stats_defaut_{cle_ship}", use_container_width=True):
                 appliquer_stats_vaisseau_unique(idx)
@@ -2000,12 +2124,25 @@ elif page == "Pointage":
 
                     cible_affichee = True
                     valeur_actuelle = int(touches_actuelles.loc[ship_id, attaquant])
+                    etat_cible = calculer_etat_vaisseau(ship_row, touches_actuelles)
+                    morts_cible = etat_cible["morts"]
+                    texte_morts = (
+                        f" · {morts_cible} mort" + ("s" if morts_cible > 1 else "")
+                        if morts_cible > 0
+                        else ""
+                    )
 
                     cle_touche = cle_streamlit(f"{attaquant}_{ship_id}")
                     cols = st.columns([3.4, 0.55, 0.65, 0.55])
                     cols[0].markdown(
-                        f"**{ship_id}** — {proprietaire}<br>"
-                        f"<span class='small-muted'>{type_vaisseau}</span>",
+                        "<div class='target-ship-info'>"
+                        f"<div class='target-ship-heading'><strong>{html.escape(ship_id)}</strong> "
+                        f"— {html.escape(proprietaire)}</div>"
+                        f"<div class='target-ship-meta'>{html.escape(type_vaisseau)}</div>"
+                        f"<div class='target-ship-meta'>Vie "
+                        f"{etat_cible['vie_actuelle']}/{etat_cible['vie_totale']}"
+                        f"{html.escape(texte_morts)}</div>"
+                        "</div>",
                         unsafe_allow_html=True,
                     )
 
