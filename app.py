@@ -806,6 +806,7 @@ VAISSEAUX_PAR_DEFAUT = pd.DataFrame(
 
 VAISSEAUX_TYPE_VERROUILLE = set("ABCDGHIJ")
 TYPES_TIE_EF = ["TIE/in Interceptor", "TIE/fo Fighter"]
+FACTEUR_PENALITE_DOMMAGES = 0.5
 
 
 # -----------------------------------
@@ -1349,14 +1350,19 @@ def calculer_detail_pointage_joueur(joueur):
                     f"({type_vaisseau}) qui appartient à {proprietaire}: {points:.2f} PV gagnés."
                 )
 
-        # Points perdus par ce joueur quand son vaisseau est touché.
+        # Une touche rapporte sa pleine valeur à l'attaquant, mais la cible
+        # ne perd que la moitié de cette valeur dans son classement.
         if nom_normalise(proprietaire) == joueur_clean:
             for source in touches_df.columns:
                 touches_recues = int(touches_df.loc[ship_id, source])
                 if touches_recues == 0:
                     continue
 
-                points = touches_recues * valeur_marginale
+                points = (
+                    touches_recues
+                    * valeur_marginale
+                    * FACTEUR_PENALITE_DOMMAGES
+                )
                 total_perdu += points
 
                 if nom_normalise(source) == nom_normalise(COLONNE_ENVIRONNEMENT):
@@ -1631,7 +1637,11 @@ def calculer_resultats():
                     touches_contre_ce_vaisseau = pd.to_numeric(
                         touches_df.loc[ship_id], errors="coerce"
                     ).fillna(0).sum()
-                    dommages_recus += touches_contre_ce_vaisseau * valeur_marginale
+                    dommages_recus += (
+                        touches_contre_ce_vaisseau
+                        * valeur_marginale
+                        * FACTEUR_PENALITE_DOMMAGES
+                    )
 
             colonne_joueur = trouver_colonne_joueur(touches_df, joueur)
             if ship_id in touches_df.index and colonne_joueur is not None:
