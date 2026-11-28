@@ -112,6 +112,9 @@ def charger_donnees_google_sheets(sheet):
 
         st.session_state.touches = touches_df
 
+    st.session_state.bonus_points = {}
+    st.session_state.bonus_credits = {}
+    st.session_state.bonus_xp = {}
     if not bonus_df.empty and "Joueur" in bonus_df.columns:
         bonus_df["Joueur"] = bonus_df["Joueur"].astype(str).str.strip()
 
@@ -1379,8 +1382,37 @@ else:
 # Page 1: Préparation de jeu
 # -----------------------------------
 
+def confirmer_nouvelle_partie():
+    st.write("Les noms, les équipes, les touches et les bonus seront effacés. "
+             "Les vaisseaux A à K retrouveront leurs réglages de départ. "
+             "Les ennemis ajoutés après K seront retirés.")
+    annuler, confirmer = st.columns(2)
+    if annuler.button("Annuler", key="annuler_reset"):
+        st.session_state.confirm_reset = False
+        st.rerun()
+    if confirmer.button("Réinitialiser la partie", type="primary", key="confirmer_reset"):
+        st.session_state.vaisseaux = pd.DataFrame([ligne_vaisseau(i) for i in range(len(TYPES))])
+        st.session_state.touches = pd.DataFrame()
+        st.session_state.bonus_points = {}
+        st.session_state.bonus_credits = {}
+        st.session_state.bonus_xp = {}
+        st.session_state.devoiler_recompenses = False
+        st.session_state.supplements = 0
+        st.session_state.revision += 1
+        st.session_state.confirm_reset = False
+        synchroniser_table_touches()
+        st.session_state.reset_sauvegarde = sauvegarder_auto()
+        st.rerun()
+
+
 if page == "Préparation de jeu":
     st.header("Préparation de jeu")
+    if "reset_sauvegarde" in st.session_state:
+        if st.session_state.pop("reset_sauvegarde"):
+            st.success("Nouvelle partie prête. La réinitialisation a été enregistrée.")
+        else:
+            st.warning("La partie a été réinitialisée dans l’application. La sauvegarde Google Sheets a échoué. "
+                       "Utilise « Sauvegarder vers Google Sheets » pour réessayer.")
     st.caption("Une ligne par vaisseau. Laisse le nom vide pour le retirer de la partie.")
     flotte = st.session_state.vaisseaux.to_dict("records")
     for _ in range(st.session_state.supplements):
@@ -1421,6 +1453,11 @@ if page == "Préparation de jeu":
             st.session_state.supplements = 0
             synchroniser_table_touches()
             sauvegarder_auto("Préparation enregistrée.")
+    if st.button("Réinitialiser les données de la partie", key="ouvrir_reset"):
+        st.session_state.confirm_reset = True
+    if st.session_state.get("confirm_reset"):
+        confirmer_nouvelle_partie()
+
 elif page == "Pointage":
     st.header("Pointage")
     if flotte_active()["Joueurs"].str.casefold().duplicated().any():
