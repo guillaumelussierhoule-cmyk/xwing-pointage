@@ -3,3 +3,4 @@ pandas
 gspread
 google-auth
 streamlit-autorefresh
+reportlab>=4,<5
