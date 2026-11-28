@@ -161,7 +161,7 @@ def charger_donnees_google_sheets(sheet):
 
 def sauvegarder_donnees_google_sheets(sheet):
     """Sauvegarde les données actuelles de st.session_state vers Google Sheets."""
-    sauvegarder_onglet(sheet, "joueurs", flotte_active()[["Joueurs", "Équipe"]].rename(columns={"Joueurs": "Joueur"}))
+    sauvegarder_onglet(sheet, "joueurs", flotte_active()[["Joueurs", "Équipe"]].drop_duplicates().rename(columns={"Joueurs": "Joueur"}))
     sauvegarder_onglet(sheet, "vaisseaux", st.session_state.vaisseaux)
 
     touches_export = st.session_state.touches.copy()
@@ -752,10 +752,17 @@ def numero_vaisseau(index):
     return lettres
 
 
+def equipe_par_defaut(type_v):
+    return {
+        "TIE/in Interceptor": "Empire", "YT-2400 Light Freighter": "Empire",
+        "T-70 X-wing": "Rebelles", "UT-60D U-wing": "Rebelles",
+    }.get(type_v, "Neutre")
+
+
 def ligne_vaisseau(index):
     type_v = TYPES[index] if index < len(TYPES) else "Autre"
     return {"Numéro": numero_vaisseau(index), "Vaisseau": type_v, "Joueurs": "",
-            "Équipe": "Neutre", "Tier": 0, "Vie": VIES.get(type_v, 1),
+            "Équipe": equipe_par_defaut(type_v), "Tier": 0, "Vie": VIES.get(type_v, 1),
             "Valeur": 1.0, "Masqué": False}
 
 
@@ -769,13 +776,36 @@ def importer_flotte(table, joueurs):
         nom = str(ligne["Joueurs"]).strip()
         ligne["Joueurs"] = nom
         equipe = ancienne.get("Équipe", equipes.get(nom))
-        ligne["Équipe"] = equipe if equipe in EQUIPES else "Neutre"
+        ligne["Équipe"] = equipe if equipe in EQUIPES else equipe_par_defaut(ligne["Vaisseau"])
         ligne["Tier"] = min(3, max(0, int(ligne["Tier"] or 0)))
         ligne["Vie"] = VIES.get(ligne["Vaisseau"], max(1, int(ligne["Vie"] or 1)))
         ligne["Valeur"] = float(ligne["Valeur"] or 0)
         ligne["Masqué"] = str(ligne["Masqué"]).lower() == "true"
         flotte.append(ligne)
+    harmoniser_proprietaires(flotte, [])
     return pd.DataFrame(flotte)
+
+
+def harmoniser_proprietaires(flotte, precedents):
+    """Une identité et une équipe par propriétaire, même avec plusieurs vaisseaux."""
+    anciens = {v["Numéro"]: v for v in precedents}
+    noms = {nom_normalise(v["Joueurs"]): v["Joueurs"] for v in precedents if v["Joueurs"]}
+    groupes = {}
+    for v in flotte:
+        cle = nom_normalise(v["Joueurs"])
+        if cle:
+            groupes.setdefault(cle, []).append(v)
+    for cle, vaisseaux in groupes.items():
+        nom = noms.get(cle, vaisseaux[0]["Joueurs"])
+        existants = [v for v in vaisseaux if nom_normalise(anciens.get(v["Numéro"], {}).get("Joueurs", "")) == cle]
+        modifications = [v for v in existants if v["Équipe"] != anciens[v["Numéro"]]["Équipe"]]
+        equipes = {v["Équipe"] for v in modifications}
+        if len(equipes) > 1:
+            raise ValueError(f"Deux équipes différentes ont été choisies pour {nom}. Choisis une seule équipe.")
+        equipe = (modifications or existants or vaisseaux)[0]["Équipe"]
+        for v in vaisseaux:
+            v["Joueurs"] = nom
+            v["Équipe"] = equipe
 
 
 def flotte_active():
@@ -798,7 +828,7 @@ def valeur_touche(v):
 
 def nom_normalise(nom) -> str:
     """Nettoie un nom pour comparer plus facilement, même si le nom est un chiffre."""
-    return str(nom).strip().lower()
+    return str(nom).strip().casefold()
 
 
 def cle_streamlit(valeur) -> str:
@@ -1193,20 +1223,24 @@ def afficher_statistique(titre, resultats, unite):
 def classement():
     touches, flotte = synchroniser_table_touches()
     lignes = []
-    for _, v in flotte.iterrows():
-        nom = v["Joueurs"]
+    for nom, vaisseaux in flotte.groupby("Joueurs", sort=False):
         detail = calculer_detail_pointage_joueur(nom)
-        etat = calculer_etat_vaisseau(v, touches)
-        equipe = v["Équipe"]
+        equipe = vaisseaux.iloc[0]["Équipe"]
+        escadron = []
+        degats = 0
+        for _, v in vaisseaux.iterrows():
+            etat = calculer_etat_vaisseau(v, touches)
+            degats += etat["touches_recues"] * valeur_touche(v)
+            if not v["Masqué"]:
+                escadron.append((f"{v['Numéro']} · {v['Vaisseau']}", f"{etat['vie_actuelle']}/{etat['vie_totale']}"))
         lignes.append({
             "Joueur": nom, "Équipe": equipe,
             "Groupe": f"Neutre · {nom}" if equipe == "Neutre" else equipe,
-            "Vaisseau": f"{v['Numéro']} · {v['Vaisseau']}",
-            "Vie": f"{etat['vie_actuelle']}/{etat['vie_totale']}",
+            "Escadron": escadron,
             "Points d'attaque": detail["total_gagne"], "Dommages reçus": detail["total_perdu"],
-            "Dégâts": round(etat["touches_recues"] * valeur_touche(v), 2),
+            "Dégâts": round(degats, 2),
             "Cibles": int(touches[nom].gt(0).sum()), "Bonus PV": detail["bonus_pv"],
-            "Points de victoire individuels": detail["total_individuel"], "Masqué": v["Masqué"],
+            "Points de victoire individuels": detail["total_individuel"], "Masqué": not escadron,
         })
     df = pd.DataFrame(lignes)
     if df.empty:
@@ -1413,7 +1447,12 @@ if page == "Préparation de jeu":
         else:
             st.warning("La partie a été réinitialisée dans l’application. La sauvegarde Google Sheets a échoué. "
                        "Utilise « Sauvegarder vers Google Sheets » pour réessayer.")
-    st.caption("Une ligne par vaisseau. Laisse le nom vide pour le retirer de la partie.")
+    if "preparation_harmonisee" in st.session_state:
+        if st.session_state.pop("preparation_harmonisee"):
+            st.success("Préparation enregistrée. Les vaisseaux de chaque joueur partagent la même équipe.")
+        else:
+            st.warning("Préparation mise à jour dans l’application. La sauvegarde Google Sheets a échoué.")
+    st.caption("Une ligne par vaisseau. Répète le nom pour attribuer plusieurs vaisseaux au même joueur. Laisse le nom vide pour le retirer de la partie.")
     flotte = st.session_state.vaisseaux.to_dict("records")
     for _ in range(st.session_state.supplements):
         flotte.append(ligne_vaisseau(len(flotte)))
@@ -1446,13 +1485,30 @@ if page == "Préparation de jeu":
     if enregistrer:
         noms = [v["Joueurs"].casefold() for v in flotte if v["Joueurs"]]
         reserves = {COLONNE_ENVIRONNEMENT.casefold(), "vaisseau"}
-        if len(noms) != len(set(noms)) or reserves.intersection(noms):
-            st.error("Donne un nom unique à chaque participant. Les noms Vaisseau et Environnement sont réservés.")
+        if reserves.intersection(noms):
+            st.error("Les noms Vaisseau et Environnement sont réservés.")
         else:
+            saisie = pd.DataFrame(flotte)
+            anciens = st.session_state.vaisseaux.set_index("Numéro")
+            for v in flotte:
+                if v["Numéro"] in ("E", "F") and v["Numéro"] in anciens.index:
+                    ancien = anciens.loc[v["Numéro"]]
+                    if (v["Vaisseau"] != ancien["Vaisseau"]
+                            and v["Équipe"] == ancien["Équipe"] == equipe_par_defaut(ancien["Vaisseau"])):
+                        v["Équipe"] = equipe_par_defaut(v["Vaisseau"])
+            try:
+                harmoniser_proprietaires(flotte, st.session_state.vaisseaux.to_dict("records"))
+            except ValueError as erreur:
+                st.error(str(erreur))
+                st.stop()
             st.session_state.vaisseaux = pd.DataFrame(flotte)
             st.session_state.supplements = 0
             synchroniser_table_touches()
-            sauvegarder_auto("Préparation enregistrée.")
+            sauve = sauvegarder_auto("Préparation enregistrée.")
+            if not saisie.equals(st.session_state.vaisseaux):
+                st.session_state.revision += 1
+                st.session_state.preparation_harmonisee = sauve
+                st.rerun()
     if st.button("Réinitialiser les données de la partie", key="ouvrir_reset"):
         st.session_state.confirm_reset = True
     if st.session_state.get("confirm_reset"):
@@ -1460,9 +1516,6 @@ if page == "Préparation de jeu":
 
 elif page == "Pointage":
     st.header("Pointage")
-    if flotte_active()["Joueurs"].str.casefold().duplicated().any():
-        st.warning("Cette ancienne partie contient plusieurs vaisseaux pour un joueur. Ajuste les noms dans la préparation.")
-        st.stop()
 
     joueurs = joueurs_actuels()
     joueurs_avec_environnement = joueurs + [COLONNE_ENVIRONNEMENT]
@@ -1591,9 +1644,6 @@ elif page == "Pointage":
 
 elif page == "Tableau de classement":
     st.header("Tableau de classement")
-    if flotte_active()["Joueurs"].str.casefold().duplicated().any():
-        st.info("Le maître de jeu doit attribuer un nom unique à chaque vaisseau dans la préparation.")
-        st.stop()
     resultats_df = classement()
     if mode == "Maître de jeu" and st.session_state.gm_authentifie and not flotte_active().empty:
         try:
@@ -1622,8 +1672,10 @@ elif page == "Tableau de classement":
                 score = membres.iloc[0][total]
                 lignes.append(f"<tr class='faction'><th colspan='2'>{html.escape(groupe)}</th><th colspan='2'>{score:.2f} pts</th></tr>")
                 for _, membre in membres.loc[~membres["Masqué"]].iterrows():
-                    cellules = [membre["Joueur"], membre["Vaisseau"], f"{membre['Points de victoire individuels']:.2f}", membre["Vie"]]
-                    lignes.append("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cellules) + "</tr>")
+                    for i, (vaisseau, vie) in enumerate(membre["Escadron"]):
+                        cellules = [membre["Joueur"] if i == 0 else "", vaisseau,
+                                    f"{membre['Points de victoire individuels']:.2f}" if i == 0 else "", vie]
+                        lignes.append("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cellules) + "</tr>")
             lignes.append("</tbody></table>")
             st.markdown("<style>table.overview{width:100%;font-size:clamp(.78rem,1.6vw,1rem)}"
                         "table.overview td,table.overview th{padding:.22rem .42rem;overflow-wrap:anywhere}"
@@ -1670,7 +1722,7 @@ elif page == "Tableau de classement":
             affichage_df["Crédits"] = "?"
             affichage_df["XP"] = "?"
 
-        vaisseaux_resume_df = flotte_active()
+        vaisseaux_resume_df = flotte_active().loc[lambda f: ~f["Masqué"]]
         touches_resume_df = st.session_state.touches.copy()
         touches_resume_df.index = touches_resume_df.index.astype(str).str.strip()
         touches_resume_df.columns = [str(col).strip() for col in touches_resume_df.columns]
