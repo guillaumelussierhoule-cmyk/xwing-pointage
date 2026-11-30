@@ -1,5 +1,7 @@
 import base64
 import html
+import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -53,40 +55,44 @@ def get_worksheet(sheet, nom_onglet):
         return sheet.add_worksheet(title=nom_onglet, rows=100, cols=30)
 
 
-def charger_onglet(sheet, nom_onglet):
-    """Lit un onglet Google Sheets et le transforme en DataFrame Pandas."""
-    worksheet = get_worksheet(sheet, nom_onglet)
-    data = worksheet.get_all_records()
-
-    if not data:
-        return pd.DataFrame()
-
-    return pd.DataFrame(data)
+ONGLETS_PARTIE = ("joueurs", "vaisseaux", "touches", "bonus", "settings")
 
 
-def sauvegarder_onglet(sheet, nom_onglet, df):
-    """Sauvegarde un DataFrame Pandas dans un onglet Google Sheets."""
-    worksheet = get_worksheet(sheet, nom_onglet)
+@st.cache_data(show_spinner=False)
+def ids_onglets(id_feuille, _sheet):
+    existants = {onglet.title: onglet.id for onglet in _sheet.worksheets()}
+    for nom in ONGLETS_PARTIE:
+        if nom not in existants:
+            existants[nom] = _sheet.add_worksheet(title=nom, rows=100, cols=30).id
+    return {nom: existants[nom] for nom in ONGLETS_PARTIE}
 
-    df = df.copy().fillna("")
-    valeurs = [df.columns.tolist()] + df.astype(str).values.tolist()
 
-    # Mettre à jour la nouvelle table avant de retirer les anciennes cellules.
-    anciennes = worksheet.get_all_values()
-    largeur = max((len(r) for r in anciennes), default=0)
-    largeur = max(largeur, len(df.columns))
-    valeurs = [r + [""] * (largeur - len(r)) for r in valeurs]
-    valeurs.extend([[""] * largeur for _ in range(max(0, len(anciennes) - len(valeurs)))])
-    worksheet.update(values=valeurs, range_name="A1")
+@st.cache_data(ttl=60, show_spinner=False)
+def lire_partie(id_feuille, _sheet):
+    try:
+        ids_onglets(id_feuille, _sheet)
+        plages = _sheet.values_batch_get([f"'{nom}'" for nom in ONGLETS_PARTIE])["valueRanges"]
+    except gspread.exceptions.APIError as erreur:
+        if erreur.response.status_code == 429:
+            return None
+        raise
+    tables = []
+    for plage in plages:
+        lignes = plage.get("values", [])
+        if not lignes:
+            tables.append(pd.DataFrame())
+            continue
+        colonnes = lignes[0]
+        tables.append(pd.DataFrame([r[:len(colonnes)] + [""] * max(0, len(colonnes)-len(r))
+                                    for r in lignes[1:] if any(r)], columns=colonnes))
+    return tables
 
 
 def charger_donnees_google_sheets(sheet):
-    """Charge les données depuis Google Sheets vers st.session_state."""
-    joueurs_df = charger_onglet(sheet, "joueurs")
-    vaisseaux_df = charger_onglet(sheet, "vaisseaux")
-    touches_df = charger_onglet(sheet, "touches")
-    bonus_df = charger_onglet(sheet, "bonus")
-    settings_df = charger_onglet(sheet, "settings")
+    tables = lire_partie(sheet.id, sheet)
+    if tables is None:
+        raise RuntimeError("Google Sheets a atteint sa limite de lectures. Réessaie dans une minute.")
+    joueurs_df, vaisseaux_df, touches_df, bonus_df, settings_df = tables
 
     if not joueurs_df.empty:
         joueurs_df["Joueur"] = joueurs_df["Joueur"].astype(str).str.strip()
@@ -161,15 +167,14 @@ def charger_donnees_google_sheets(sheet):
 
 def sauvegarder_donnees_google_sheets(sheet):
     """Sauvegarde les données actuelles de st.session_state vers Google Sheets."""
-    sauvegarder_onglet(sheet, "joueurs", flotte_active()[["Joueurs", "Équipe"]].drop_duplicates().rename(columns={"Joueurs": "Joueur"}))
-    sauvegarder_onglet(sheet, "vaisseaux", st.session_state.vaisseaux)
+    proprietaires = flotte_active()[["Joueurs", "Équipe"]].drop_duplicates().rename(columns={"Joueurs": "Joueur"})
 
     touches_export = st.session_state.touches.copy()
     touches_export.index = touches_export.index.astype(str)
     touches_export.columns = [str(col) for col in touches_export.columns]
     touches_export.insert(0, "Vaisseau", touches_export.index)
 
-    sauvegarder_onglet(sheet, "touches", touches_export.reset_index(drop=True))
+
 
     joueurs = joueurs_actuels()
     bonus_export = pd.DataFrame(
@@ -180,7 +185,7 @@ def sauvegarder_donnees_google_sheets(sheet):
             "Bonus XP": [st.session_state.bonus_xp.get(joueur, 0) for joueur in joueurs],
         }
     )
-    sauvegarder_onglet(sheet, "bonus", bonus_export)
+
 
     settings_export = pd.DataFrame(
         {
@@ -188,7 +193,18 @@ def sauvegarder_donnees_google_sheets(sheet):
             "Valeur": [str(st.session_state.devoiler_recompenses)],
         }
     )
-    sauvegarder_onglet(sheet, "settings", settings_export)
+    ids = ids_onglets(sheet.id, sheet)
+    requetes = []
+    for nom, table in zip(ONGLETS_PARTIE, (proprietaires, st.session_state.vaisseaux,
+                                           touches_export, bonus_export, settings_export)):
+        lignes = [table.columns.tolist()] + table.fillna("").astype(str).values.tolist()
+        requetes.append({"updateCells": {
+            "range": {"sheetId": ids[nom]}, "fields": "userEnteredValue",
+            "rows": [{"values": [{"userEnteredValue": {"stringValue": str(v)}} for v in ligne]}
+                     for ligne in lignes],
+        }})
+    sheet.batch_update({"requests": requetes})
+    lire_partie.clear(sheet.id, sheet)
 
     st.session_state.derniere_sauvegarde_google = datetime.now().strftime("%H:%M:%S")
 
@@ -1311,15 +1327,23 @@ if mode == "Maître de jeu":
         "Préparation de jeu",
         "Pointage",
         "Tableau de classement",
+        "Campagne",
     ]
 else:
-    pages_disponibles = ["Tableau de classement"]
+    pages_disponibles = ["Tableau de classement", "Campagne"]
 
 page = st.sidebar.radio("Menu", pages_disponibles)
 
 st.sidebar.divider()
 st.sidebar.caption(f"Dernière lecture Google : {st.session_state.derniere_lecture_google}")
 st.sidebar.caption(f"Dernière sauvegarde Google : {st.session_state.derniere_sauvegarde_google}")
+
+def afficher_erreur_google(erreur):
+    if isinstance(erreur, gspread.exceptions.APIError) and erreur.response.status_code == 429:
+        st.sidebar.warning("Limite Google Sheets atteinte. Attends une minute avant de réessayer.")
+    else:
+        st.sidebar.warning(str(erreur))
+
 
 sheet = None
 
@@ -1331,22 +1355,15 @@ if mode == "Joueur":
     else:
         st.sidebar.warning("Auto-refresh non actif. Ajoute streamlit-autorefresh dans requirements.txt.")
 
-    try:
-        sheet = connecter_google_sheet()
-        charger_donnees_google_sheets(sheet)
-    except Exception as e:
-        st.sidebar.error("Connexion Google Sheets impossible.")
-        st.sidebar.caption("Vérifie les secrets Streamlit, le nom du Google Sheet et le partage avec le service account.")
-        st.sidebar.write(e)
-
-    if st.sidebar.button("Rafraîchir maintenant"):
+    st.sidebar.button("Rafraîchir maintenant", help="Affiche la dernière lecture partagée.")
+    if page != "Campagne":
         try:
             sheet = connecter_google_sheet()
             charger_donnees_google_sheets(sheet)
-            st.rerun()
         except Exception as e:
-            st.sidebar.error("Rafraîchissement impossible.")
-            st.sidebar.write(e)
+            afficher_erreur_google(e)
+            if st.session_state.derniere_lecture_google == "Jamais":
+                st.stop()
 
 else:
     st.sidebar.warning("Mode maître de jeu : accès protégé par mot de passe.")
@@ -1378,7 +1395,7 @@ else:
     try:
         sheet = connecter_google_sheet()
 
-        if not st.session_state.get("gm_charge"):
+        if page != "Campagne" and not st.session_state.get("gm_charge"):
             charger_donnees_google_sheets(sheet)
             st.session_state.gm_charge = True
 
@@ -1387,7 +1404,9 @@ else:
             st.sidebar.success("Données chargées.")
             st.rerun()
 
-        if not st.session_state.confirm_sauvegarde_manuelle:
+        if not st.session_state.get("gm_charge"):
+            pass
+        elif not st.session_state.confirm_sauvegarde_manuelle:
             if st.sidebar.button("Sauvegarder vers Google Sheets"):
                 st.session_state.confirm_sauvegarde_manuelle = True
                 st.rerun()
@@ -1407,9 +1426,9 @@ else:
                 st.rerun()
 
     except Exception as e:
-        st.sidebar.error("Connexion Google Sheets impossible.")
-        st.sidebar.caption("Vérifie les secrets Streamlit, le nom du Google Sheet et le partage avec le service account.")
-        st.sidebar.write(e)
+        afficher_erreur_google(e)
+        if page != "Campagne" and not st.session_state.get("gm_charge"):
+            st.stop()
 
 
 # -----------------------------------
@@ -1439,7 +1458,98 @@ def confirmer_nouvelle_partie():
         st.rerun()
 
 
-if page == "Préparation de jeu":
+def pages_bd():
+    dossier = Path(__file__).resolve().parent / "images"
+    extensions = {".png", ".jpg", ".jpeg", ".webp"}
+    try:
+        images = [p for p in dossier.iterdir()
+                  if p.is_file() and p.suffix.lower() in extensions and re.match(r"^[0-9]", p.stem)]
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return []
+    def ordre(p):
+        return ([int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", p.name)], p.name)
+    return sorted(images, key=ordre)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def lire_progression_bd(id_feuille, _feuille):
+    try:
+        onglet = _feuille.worksheet("campagne")
+        return onglet.acell("A1").value or "[]"
+    except gspread.WorksheetNotFound:
+        return "[]"
+    except gspread.exceptions.APIError as erreur:
+        if erreur.response.status_code == 429:
+            return None
+        raise
+
+
+def afficher_campagne(maitre):
+    st.header("Campagne")
+    guide = Path(__file__).resolve().with_name("Guide-joueurs-X-Wing.pdf")
+    if guide.is_file():
+        st.download_button("Télécharger le guide des joueurs", guide.read_bytes(),
+                           file_name=guide.name, mime="application/pdf")
+    else:
+        st.caption("Le guide des joueurs sera disponible ici.")
+    pages = pages_bd()
+    if not pages:
+        st.info("Aucune page de BD disponible.")
+        if maitre:
+            st.caption("Place les planches dans le dossier images à côté de app.py. "
+                       "Commence chaque nom de planche par son numéro.")
+        return
+    try:
+        feuille = connecter_google_sheet()
+        valeur = lire_progression_bd(feuille.id, feuille)
+        if valeur is None:
+            st.warning("Limite de lecture Google Sheets atteinte. Réessaie dans une minute.")
+            return
+        publiees = json.loads(valeur)
+        if not isinstance(publiees, list) or not all(isinstance(n, str) for n in publiees):
+            raise ValueError("Progression de campagne invalide")
+    except Exception:
+        st.warning("La progression de la campagne est indisponible. Réessaie dans un instant.")
+        return
+    autorisees = set(publiees)
+    accessibles = [p for p in pages if p.name in autorisees]
+    nb = len(accessibles)
+    st.progress(nb / len(pages), text=f"Progression du groupe · {nb} / {len(pages)} pages dévoilées")
+    if maitre:
+        with st.expander("Contrôler les pages dévoilées", expanded=True):
+            with st.form("publication_bd"):
+                limite = st.number_input("Dévoiler jusqu’à la page", min_value=0, max_value=len(pages),
+                                         value=nb, step=1, key=f"limite_bd_{nb}")
+                publier = st.form_submit_button("Appliquer aux joueurs")
+            if publier:
+                try:
+                    noms = [p.name for p in pages[:limite]]
+                    onglet = get_worksheet(feuille, "campagne")
+                    onglet.update(range_name="A1", values=[[json.dumps(noms, ensure_ascii=False)]])
+                    lire_progression_bd.clear(feuille.id, feuille)
+                except Exception:
+                    st.error("La modification n’a pas pu être enregistrée.")
+                else:
+                    st.rerun()
+    consultation = pages if maitre else accessibles
+    if not consultation:
+        st.info("La première page sera disponible lorsque le maître de jeu la dévoilera.")
+        return
+    indices = {p: i for i, p in enumerate(pages, 1)}
+    def etiquette(p):
+        statut = ""
+        if maitre:
+            statut = " · dévoilée" if p.name in autorisees else " · masquée"
+        return f"Page {indices[p]}{statut}"
+    courante = st.selectbox("Page à lire", consultation, format_func=etiquette,
+                            index=0 if maitre else len(consultation)-1,
+                            key="lecture_bd_gm" if maitre else "lecture_bd_joueur")
+    st.image(str(courante), use_container_width=True)
+
+
+if page == "Campagne":
+    afficher_campagne(mode == "Maître de jeu" and st.session_state.gm_authentifie)
+elif page == "Préparation de jeu":
     st.header("Préparation de jeu")
     if "reset_sauvegarde" in st.session_state:
         if st.session_state.pop("reset_sauvegarde"):
